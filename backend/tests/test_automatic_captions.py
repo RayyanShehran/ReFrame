@@ -2045,3 +2045,30 @@ def test_handwriting_model_reads_lines_ocr_has_not_settled():
         cached_names=cached,
     )
     assert {0, 15} <= {f for f, _, _ in selected}
+
+
+def test_a_line_shown_longer_than_three_seconds_costs_one_model_pair():
+    """A continuously visible line is one group, so it does not starve later unread lines."""
+    shape = bytes([255, 0] * 2048)
+    long_line = automatic.match.Rectangle(x=0.28, y=0.32, width=0.44, height=0.05)
+    others = {
+        start: automatic.match.Rectangle(x=0.25, y=y, width=0.48, height=0.05)
+        for start, y in ((360, 0.5), (450, 0.6), (540, 0.7))
+    }
+
+    def rect(r):
+        return (r.x, r.y, r.width, r.height)
+
+    rows = [(f, rect(long_line), [f"{f}-a", f"{f}-b", f"{f}-c"]) for f in range(0, 301, 15)]
+    signatures = {f: [(long_line, shape)] for f in range(0, 301, 15)}
+    for start, r in others.items():
+        for f in (start, start + 15):
+            rows.append((f, rect(r), [f"{f}-a", f"{f}-b", f"{f}-c"]))
+            signatures[f] = [(r, shape)]
+    selected = automatic.select_handwriting(
+        rows, 4, signatures=signatures, readings={}, cached_names=set()
+    )
+    frames = sorted(f for f, _, _ in selected)
+    # One pair for the long line, one for each of the three later lines.
+    assert [f for f in frames if f > 300] == [360, 375, 450, 465, 540, 555]
+    assert len([f for f in frames if f <= 300]) == 2

@@ -1512,7 +1512,9 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
             return [rows[len(rows) // 2]]
         return [rows[round(i * (len(rows) - 1) / (count - 1))] for i in range(count)]
     groups = []
-    for row in rows:
+    # In time order, each row joins the group whose latest row it continues, so a line that stays
+    # visible longer than the 3-second window is one group and costs one model pair.
+    for row in sorted(rows, key=lambda row: row[0]):
         index, rect, _ = row
         rectangle = match.Rectangle(x=rect[0], y=rect[1], width=rect[2], height=rect[3])
         shapes = [
@@ -1525,10 +1527,10 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
             (
                 g
                 for g in groups
-                if abs(g[0][0] - index) <= 90
-                and abs(g[0][1][1] - rect[1]) < 0.025
-                and 0.9 <= rect[2] / g[0][1][2] <= 1.1
-                and glyph_similarity(g[0][3], shape) >= 0.9
+                if abs(g[-1][0] - index) <= 90
+                and abs(g[-1][1][1] - rect[1]) < 0.025
+                and 0.9 <= rect[2] / g[-1][1][2] <= 1.1
+                and glyph_similarity(g[-1][3], shape) >= 0.9
             ),
             None,
         )
