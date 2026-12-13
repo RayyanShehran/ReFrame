@@ -2072,3 +2072,24 @@ def test_a_line_shown_longer_than_three_seconds_costs_one_model_pair():
     # One pair for the long line, one for each of the three later lines.
     assert [f for f in frames if f > 300] == [360, 375, 450, 465, 540, 555]
     assert len([f for f in frames if f <= 300]) == 2
+
+
+def test_one_unreadable_line_does_not_drop_the_readable_lines_of_a_caption():
+    lines = []
+    for y, text in (
+        (0.70, "I've done it all and you can too"),
+        (0.76, "1 Just want you to"),
+        (0.83, "you'll talk to me about it okay"),
+    ):
+        d = detection(text)
+        d.rectangle = d.rectangle.model_copy(update={"y": y, "height": 0.05})
+        lines.append(d)
+    block = automatic.dominant(lines, set())
+    assert not automatic.reliable_wording(block)  # "1" makes the joined caption unreliable
+    cache = {660: lines, 675: lines}
+    kept = automatic.reliable_lines(block, cache, 660)
+    assert kept.text == "I've done it all and you can too\nyou'll talk to me about it okay"
+    assert automatic.reliable_wording(kept)
+    # Nothing is invented: no reliable nearby reading, or a single line, keeps nothing.
+    assert automatic.reliable_lines(block, {2000: lines}, 660) is None
+    assert automatic.reliable_lines(lines[1], cache, 660) is None
