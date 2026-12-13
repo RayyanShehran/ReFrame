@@ -2,6 +2,30 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Unstable OCR variants of an unchanged caption line — 2026-12-14
+
+OCR can read the same unchanged line differently from frame to frame: "66 any o at,", "do any o!"
+and "do any of that, anyway," for one handwritten line; "b ho knows" and "t who knows" for
+"but who knows". A garbage variant that passed as reliable kept its own wording even when the
+same glyphs were read differently on more frames, so captions flickered into short pieces and
+were dropped. Now the wording read on more frames wins (at least two, strictly more than the
+variant). A reading with equal or more support keeps its own wording.
+
+Fresh read, real clock, e2e copy. Scores are correct / wrong / missing / extra word-seconds.
+
+| Reference | Before | After |
+|---|---|---|
+| Printed | 48.50 / 1.53 / 14.30 / 0.27 (+1.97 outside), 14/17, 24/34 boundaries | 49.60 / 1.80 / 12.93 / 0.00 (+0.84 outside), 14/17, 27/34 |
+| Handwritten | 178.47 / 0 / 73.61 / 1.73, 8/22 | 184.07 / 0 / 68.01 / 1.73, 10/22 |
+| Third | 30.20 / 3.10 / 55.23 / 4.20, 8/90 | 38.13 / 2.76 / 47.64 / 4.20, 12/90 |
+
+Printed's extra 0.27 wrong is "im done" for "i'm done", a misread already in earlier runs.
+"66 any o at," still shows at 26.57–27.0 s on the handwritten reference: the line is still
+being drawn there, so its glyphs do not match the finished line and the vote does not apply.
+
+Count-based work limits ("fix 2") were tried on top again and set aside. They made results
+repeatable, but printed fell to 11/17 and one read took 542 s on a slower pass.
+
 ## Fresh handwritten caption coverage — 2026-12-13
 
 A diagnosis of fresh caption reads found that most captions are found but then lost: the
