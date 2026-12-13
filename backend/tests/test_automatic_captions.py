@@ -2011,3 +2011,37 @@ def test_lines_of_one_lettering_get_consistent_sizes_with_or_without_apostrophes
     assert max(sizes) <= 1.06 * min(sizes), sizes
     assert automatic.letter_sample("i can't pay") == "i cant pay"
     assert automatic.letter_sample("''") == "''"  # Nothing left to measure: keep the line.
+
+
+def test_handwriting_model_reads_lines_ocr_has_not_settled():
+    """Line groups already read reliably and alike on two frames do not use model inputs."""
+    shape = bytes([255, 0] * 2048)
+    settled = detection("Drugs you take")
+    ambiguous = detection("1 Just want you to promise")
+    rect = (
+        settled.rectangle.x,
+        settled.rectangle.y,
+        settled.rectangle.width,
+        settled.rectangle.height,
+    )
+    frames = {"settled": [0, 15], "unread": [600, 615], "ambiguous": [300, 315]}
+    rows = [(f, rect, [f"{f}-a", f"{f}-b", f"{f}-c"]) for group in frames.values() for f in group]
+    readings = {0: [settled], 15: [settled], 300: [ambiguous], 315: [ambiguous]}
+    selected = automatic.select_handwriting(
+        rows,
+        2,
+        signatures={f: [(settled.rectangle, shape)] for f, _, _ in rows},
+        readings=readings,
+        cached_names=set(),
+    )
+    assert sorted(f for f, _, _ in selected) == [300, 315, 600, 615]
+    # A settled group still costs nothing when its readings are already cached.
+    cached = {"0-c", "15-c"}
+    selected = automatic.select_handwriting(
+        rows,
+        2,
+        signatures={f: [(settled.rectangle, shape)] for f, _, _ in rows},
+        readings=readings,
+        cached_names=cached,
+    )
+    assert {0, 15} <= {f for f, _, _ in selected}

@@ -1548,6 +1548,18 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
         )
         return ambiguous, len({row[0] for row in group})
 
+    def settled(group):
+        """OCR already read this line reliably and alike on two frames of the agreement window."""
+        found = []
+        for index, rect, *_ in group:
+            box = match.Rectangle(x=rect[0], y=rect[1], width=rect[2], height=rect[3])
+            found.extend(
+                (index, word_key(d.text))
+                for d in (readings or {}).get(index, [])
+                if reliable_wording(d) and overlaps_line(d.rectangle, box)
+            )
+        return any(a[1] == b[1] and 3 <= abs(a[0] - b[0]) <= 90 for a in found for b in found)
+
     chosen = []
     pending = set()
     ordered = sorted(groups, key=lambda group: min(row[0] for row in group))
@@ -1573,6 +1585,10 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
         missing = {
             name for row in pair for name in (row[2][2:] if len(row[2]) == 3 else row[2])
         } - (cached_names or set())
+        # The model's few inputs go to lines OCR could not settle; settled ones cost nothing only
+        # when cached.
+        if missing and settled(group):
+            continue
         if cached_names is None:
             if len(chosen) + len(pair) > limit:
                 continue
