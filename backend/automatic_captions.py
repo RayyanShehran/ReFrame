@@ -1254,7 +1254,14 @@ def recover_lines(index, signatures, prototypes, fallback):
                 and wording_conflicts(d.text, chosen.text)
             ]
             if conflicting:
-                continue
+                # The same glyphs show the same text: an unstable OCR variant yields only to a
+                # wording read on more frames (at least two); otherwise the frame keeps its own.
+                def support(text):
+                    return len({f for f, d in candidates if word_key(d.text) == word_key(text)})
+
+                majority = support(chosen.text)
+                if majority < 2 or majority <= max(support(d.text) for d in conflicting):
+                    continue
             recovered = merge_readings(
                 recovered,
                 [

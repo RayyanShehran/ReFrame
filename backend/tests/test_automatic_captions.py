@@ -2093,3 +2093,32 @@ def test_one_unreadable_line_does_not_drop_the_readable_lines_of_a_caption():
     # Nothing is invented: no reliable nearby reading, or a single line, keeps nothing.
     assert automatic.reliable_lines(block, {2000: lines}, 660) is None
     assert automatic.reliable_lines(lines[1], cache, 660) is None
+
+
+def test_same_glyphs_take_the_wording_read_on_more_frames():
+    """An unstable OCR variant of an unchanged line yields to the majority reading."""
+    shape = bytes([255, 0] * 2048)
+    line = automatic.match.Rectangle(x=0.25, y=0.4, width=0.5, height=0.05)
+
+    def read(text, frame):
+        d = detection(text)
+        d.rectangle, d.frame_index = line, frame
+        return d
+
+    prototypes = []
+    for f, text in (
+        (840, "do any of that, anyway,"),
+        (855, "do any of that, anyway,"),
+        (870, "do any of that, anyway,"),
+        (825, "66 any o at,"),
+    ):
+        automatic.remember_lines(f, [(line, shape)], [read(text, f)], prototypes)
+    own = [read("66 any o at,", 825)]
+    recovered = automatic.recover_lines(825, [(line, shape)], prototypes, own)
+    assert [d.text for d in recovered] == ["do any of that, anyway,"]
+    # A reading with as much support as the alternative keeps its own wording.
+    tie = [p for p in prototypes if p[0] != 870]
+    automatic.remember_lines(810, [(line, shape)], [read("66 any o at,", 810)], tie)
+    assert [d.text for d in automatic.recover_lines(825, [(line, shape)], tie, own)] == [
+        "66 any o at,"
+    ]
