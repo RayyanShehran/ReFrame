@@ -479,6 +479,45 @@ def reliable_wording(detection):
     )
 
 
+def reliable_lines(block, cache, start):
+    """An unreliable multi-line caption keeps the lines read reliably nearby at its place.
+
+    Lines are judged separately, so one unreadable line ("1 Just want...") no longer drops the
+    readable ones. Only actual nearby readings are kept; no line is invented or repaired.
+    """
+    lines = block.text.split("\n")
+    if len(lines) < 2:
+        return None
+    kept = []
+    for line in lines:
+        good = [
+            d
+            for f, values in cache.items()
+            if abs(f - start) <= 90
+            for d in values
+            if reliable_wording(d)
+            and word_key(d.text) == word_key(line)
+            and overlaps_line(d.rectangle, block.rectangle)
+        ]
+        if good:
+            kept.append(max(good, key=lambda d: d.confidence))
+    if not kept or len(kept) == len(lines):
+        return None
+    kept.sort(key=lambda d: d.rectangle.y)
+    left = min(d.rectangle.x for d in kept)
+    top = min(d.rectangle.y for d in kept)
+    right = max(d.rectangle.x + d.rectangle.width for d in kept)
+    bottom = max(d.rectangle.y + d.rectangle.height for d in kept)
+    return replace(
+        block,
+        text="\n".join(d.text for d in kept),
+        rectangle=match.Rectangle(x=left, y=top, width=right - left, height=bottom - top),
+        minimum_confidence=min(d.minimum_confidence for d in kept),
+        needs_review=False,
+        recognizer="trocr" if all(d.recognizer == "trocr" for d in kept) else "tesseract",
+    )
+
+
 def glyph_mask(mask):
     import numpy as np
     from PIL import Image
@@ -1512,7 +1551,9 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
             return [rows[len(rows) // 2]]
         return [rows[round(i * (len(rows) - 1) / (count - 1))] for i in range(count)]
     groups = []
-    for row in rows:
+    # In time order, each row joins the group whose latest row it continues, so a line that stays
+    # visible longer than the 3-second window is one group and costs one model pair.
+    for row in sorted(rows, key=lambda row: row[0]):
         index, rect, _ = row
         rectangle = match.Rectangle(x=rect[0], y=rect[1], width=rect[2], height=rect[3])
         shapes = [
@@ -1525,10 +1566,10 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
             (
                 g
                 for g in groups
-                if abs(g[0][0] - index) <= 90
-                and abs(g[0][1][1] - rect[1]) < 0.025
-                and 0.9 <= rect[2] / g[0][1][2] <= 1.1
-                and glyph_similarity(g[0][3], shape) >= 0.9
+                if abs(g[-1][0] - index) <= 90
+                and abs(g[-1][1][1] - rect[1]) < 0.025
+                and 0.9 <= rect[2] / g[-1][1][2] <= 1.1
+                and glyph_similarity(g[-1][3], shape) >= 0.9
             ),
             None,
         )
@@ -1547,6 +1588,18 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
             for row in group
         )
         return ambiguous, len({row[0] for row in group})
+
+    def settled(group):
+        """OCR already read this line reliably and alike on two frames of the agreement window."""
+        found = []
+        for index, rect, *_ in group:
+            box = match.Rectangle(x=rect[0], y=rect[1], width=rect[2], height=rect[3])
+            found.extend(
+                (index, word_key(d.text))
+                for d in (readings or {}).get(index, [])
+                if reliable_wording(d) and overlaps_line(d.rectangle, box)
+            )
+        return any(a[1] == b[1] and 3 <= abs(a[0] - b[0]) <= 90 for a in found for b in found)
 
     chosen = []
     pending = set()
@@ -1573,6 +1626,10 @@ def select_handwriting(rows, limit, *, signatures=None, readings=None, cached_na
         missing = {
             name for row in pair for name in (row[2][2:] if len(row[2]) == 3 else row[2])
         } - (cached_names or set())
+        # The model's few inputs go to lines OCR could not settle; settled ones cost nothing only
+        # when cached.
+        if missing and settled(group):
+            continue
         if cached_names is None:
             if len(chosen) + len(pair) > limit:
                 continue
@@ -2705,6 +2762,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         ):
             unresolved[start] = "Credible recognizers disagree"
             continue
+        block = detected
         if not reliable_wording(detected):
             supported = [
                 d
@@ -2721,10 +2779,14 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     rectangle=detected.rectangle,
                     ink=detected.ink,
                 )
+            elif (partial := reliable_lines(detected, cache, start)) is not None:
+                detected = partial
+                unresolved[start] = "An unreadable line was left out; check the remaining lines"
             else:
                 unresolved[start] = "Wording is unresolved; no missing words were supplied"
                 continue
-        if end - start < 3 or stable[vote_key(detected.text)] < 2:
+        # Stability is judged on the observed caption, not on its readable subset.
+        if end - start < 3 or stable[vote_key(block.text)] < 2:
             unresolved[start] = "Brief or isolated wording needs review"
             continue
         if len(cues) >= 200:

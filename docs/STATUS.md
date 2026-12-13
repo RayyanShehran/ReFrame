@@ -2,6 +2,43 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Fresh handwritten caption coverage — 2026-12-13
+
+A diagnosis of fresh caption reads found that most captions are found but then lost: the
+handwriting model reads too few lines, and the cue filters drop what it does read. Reads were
+cold (no cached readings) on the real clock, and each lost phase was traced to a stage. The
+Phase 1 report, per-phase attribution and raw debug output are kept outside the repository, in
+the e2e copy's `evidence/handwritten-coverage/`.
+
+Three fixes:
+- **Model inputs go to unsettled lines.** Line groups OCR already read reliably and alike on two
+  frames no longer use the handwriting model's 8 groups (16 crops).
+- **A line shown for more than 3 s is one model group.** Groups were anchored to their first row,
+  so "You know I want you to know" (1.6–7.0 s) took 6 of the 16 crops.
+- **Lines are judged separately.** One unreadable line (handwritten "I" read as "1": "1 Just
+  want…") no longer drops the readable lines of its caption. The cue is marked for review.
+
+Fresh read, real clock, e2e copy. Scores are correct / wrong / missing / extra word-seconds.
+
+| Reference | main | This change |
+|---|---|---|
+| Printed | 47.10 / 2.43 / 14.80 / 0.43 (+3.94 outside), 14/17, 18/34 boundaries | 48.50 / 1.53 / 14.30 / 0.27 (+1.97 outside), 14/17, 24/34 |
+| Handwritten | 171.20 / 0 / 80.88 / 0, 6/22 boundaries (138–171 between identical runs) | 178.47 / 0 / 73.61 / 1.73, 8/22 |
+| Third | 24.17 / 1.70 / 62.67 / 4.20, 2/90 boundaries | 30.20 / 3.10 / 55.23 / 4.20, 8/90 |
+
+Every added wrong or extra word is an OCR misread already present in earlier runs' raw output
+("66 any o at," on handwritten; "lave", "yean" on third), now shown because more of its line is
+kept.
+
+Still open:
+- **Machine speed.** Reads keep their per-stage wall-clock limits, so results vary between
+  identical runs. Count-based limits made results repeatable but cost printed three captions;
+  that work is set aside until the cause is isolated.
+- **Appearance fitting** keeps its own time budget, so caption style can vary with machine speed.
+- **Unstable per-line OCR** lets garbage variants through as reliable.
+- **Third reference:** the 0.5 s grid misses its word-by-word phases, single words under 4
+  letters are dropped, and thin white text reads poorly.
+
 ## UI redesign — 2026-11-25
 
 Four PRs rebuilt the interface on one set of design tokens (`globals.css` `@theme static`) and

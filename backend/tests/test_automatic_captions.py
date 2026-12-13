@@ -2011,3 +2011,85 @@ def test_lines_of_one_lettering_get_consistent_sizes_with_or_without_apostrophes
     assert max(sizes) <= 1.06 * min(sizes), sizes
     assert automatic.letter_sample("i can't pay") == "i cant pay"
     assert automatic.letter_sample("''") == "''"  # Nothing left to measure: keep the line.
+
+
+def test_handwriting_model_reads_lines_ocr_has_not_settled():
+    """Line groups already read reliably and alike on two frames do not use model inputs."""
+    shape = bytes([255, 0] * 2048)
+    settled = detection("Drugs you take")
+    ambiguous = detection("1 Just want you to promise")
+    rect = (
+        settled.rectangle.x,
+        settled.rectangle.y,
+        settled.rectangle.width,
+        settled.rectangle.height,
+    )
+    frames = {"settled": [0, 15], "unread": [600, 615], "ambiguous": [300, 315]}
+    rows = [(f, rect, [f"{f}-a", f"{f}-b", f"{f}-c"]) for group in frames.values() for f in group]
+    readings = {0: [settled], 15: [settled], 300: [ambiguous], 315: [ambiguous]}
+    selected = automatic.select_handwriting(
+        rows,
+        2,
+        signatures={f: [(settled.rectangle, shape)] for f, _, _ in rows},
+        readings=readings,
+        cached_names=set(),
+    )
+    assert sorted(f for f, _, _ in selected) == [300, 315, 600, 615]
+    # A settled group still costs nothing when its readings are already cached.
+    cached = {"0-c", "15-c"}
+    selected = automatic.select_handwriting(
+        rows,
+        2,
+        signatures={f: [(settled.rectangle, shape)] for f, _, _ in rows},
+        readings=readings,
+        cached_names=cached,
+    )
+    assert {0, 15} <= {f for f, _, _ in selected}
+
+
+def test_a_line_shown_longer_than_three_seconds_costs_one_model_pair():
+    """A continuously visible line is one group, so it does not starve later unread lines."""
+    shape = bytes([255, 0] * 2048)
+    long_line = automatic.match.Rectangle(x=0.28, y=0.32, width=0.44, height=0.05)
+    others = {
+        start: automatic.match.Rectangle(x=0.25, y=y, width=0.48, height=0.05)
+        for start, y in ((360, 0.5), (450, 0.6), (540, 0.7))
+    }
+
+    def rect(r):
+        return (r.x, r.y, r.width, r.height)
+
+    rows = [(f, rect(long_line), [f"{f}-a", f"{f}-b", f"{f}-c"]) for f in range(0, 301, 15)]
+    signatures = {f: [(long_line, shape)] for f in range(0, 301, 15)}
+    for start, r in others.items():
+        for f in (start, start + 15):
+            rows.append((f, rect(r), [f"{f}-a", f"{f}-b", f"{f}-c"]))
+            signatures[f] = [(r, shape)]
+    selected = automatic.select_handwriting(
+        rows, 4, signatures=signatures, readings={}, cached_names=set()
+    )
+    frames = sorted(f for f, _, _ in selected)
+    # One pair for the long line, one for each of the three later lines.
+    assert [f for f in frames if f > 300] == [360, 375, 450, 465, 540, 555]
+    assert len([f for f in frames if f <= 300]) == 2
+
+
+def test_one_unreadable_line_does_not_drop_the_readable_lines_of_a_caption():
+    lines = []
+    for y, text in (
+        (0.70, "I've done it all and you can too"),
+        (0.76, "1 Just want you to"),
+        (0.83, "you'll talk to me about it okay"),
+    ):
+        d = detection(text)
+        d.rectangle = d.rectangle.model_copy(update={"y": y, "height": 0.05})
+        lines.append(d)
+    block = automatic.dominant(lines, set())
+    assert not automatic.reliable_wording(block)  # "1" makes the joined caption unreliable
+    cache = {660: lines, 675: lines}
+    kept = automatic.reliable_lines(block, cache, 660)
+    assert kept.text == "I've done it all and you can too\nyou'll talk to me about it okay"
+    assert automatic.reliable_wording(kept)
+    # Nothing is invented: no reliable nearby reading, or a single line, keeps nothing.
+    assert automatic.reliable_lines(block, {2000: lines}, 660) is None
+    assert automatic.reliable_lines(lines[1], cache, 660) is None
