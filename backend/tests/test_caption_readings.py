@@ -147,3 +147,42 @@ def test_completed_model_readings_are_consumed_after_inference_deadline(
         pid, "namespace", tmp_path, [saved, pending], time.monotonic() - 1
     )
     assert result == payload and limited and attempted == 0 and restored == 1
+
+
+def test_local_vision_readings_have_their_own_bounded_kind(local):
+    client, _, _ = local
+    pid = create(client)["id"]
+    namespace = readings.identity({"hash": "a"}, {"model": "qwen2.5vl:3b"})
+    readings.save(pid, "handwriting", namespace, "crop", b"model words")
+    readings.save(pid, "vision", namespace, "crop", b'{"text": "vision words"}')
+    assert readings.read(pid, "vision", namespace, "crop") == b'{"text": "vision words"}'
+    assert readings.read(pid, "handwriting", namespace, "crop") == b"model words"
+    for i in range(readings.LIMITS["vision"] + 2):
+        readings.save(pid, "vision", namespace, str(i), b"NONE")
+    with projects.database() as db:
+        counts = dict(db.execute("SELECT kind, count(*) FROM caption_readings GROUP BY kind"))
+    assert counts == {"handwriting": 1, "vision": readings.LIMITS["vision"]}
+
+
+def test_schema_23_readings_survive_the_vision_kind_migration(local):
+    client, _, _ = local
+    pid = create(client)["id"]
+    readings.save(pid, "ocr", "namespace", "kept", b"saved TSV")
+    readings.save(pid, "handwriting", "namespace", "kept", b"saved words")
+    with projects.database() as db:  # put the table back exactly as schema 23 created it
+        db.execute("ALTER TABLE caption_readings RENAME TO old_readings")
+        db.execute("""CREATE TABLE caption_readings (
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK(kind IN ('ocr','handwriting')), namespace TEXT NOT NULL,
+            key TEXT NOT NULL, payload BLOB NOT NULL, saved_at TEXT NOT NULL,
+            PRIMARY KEY(project_id,kind,namespace,key))""")
+        db.execute("INSERT INTO caption_readings SELECT * FROM old_readings")
+        db.execute("DROP TABLE old_readings")
+        db.execute("PRAGMA user_version = 23")
+    projects.initialize()
+    with projects.database() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 24
+    assert readings.read(pid, "ocr", "namespace", "kept") == b"saved TSV"
+    assert readings.read(pid, "handwriting", "namespace", "kept") == b"saved words"
+    readings.save(pid, "vision", "namespace", "new", b"NONE")
+    assert readings.read(pid, "vision", "namespace", "new") == b"NONE"

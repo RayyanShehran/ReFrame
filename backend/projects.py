@@ -281,6 +281,7 @@ def initialize():
             21,
             22,
             23,
+            24,
         }:
             raise RuntimeError("Unsupported ReFrame database schema")
         connection.execute("""CREATE TABLE IF NOT EXISTS projects (
@@ -408,15 +409,25 @@ def initialize():
             state TEXT NOT NULL CHECK(state IN ('running','ready','failed')),
             operation TEXT NOT NULL, snapshot TEXT NOT NULL,
             cleanup_safe INTEGER NOT NULL DEFAULT 1)""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS caption_readings (
+        readings_table = """caption_readings (
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-            kind TEXT NOT NULL CHECK(kind IN ('ocr','handwriting')), namespace TEXT NOT NULL,
-            key TEXT NOT NULL, payload BLOB NOT NULL, saved_at TEXT NOT NULL,
-            PRIMARY KEY(project_id,kind,namespace,key))""")
+            kind TEXT NOT NULL CHECK(kind IN ('ocr','handwriting','vision')),
+            namespace TEXT NOT NULL, key TEXT NOT NULL, payload BLOB NOT NULL,
+            saved_at TEXT NOT NULL, PRIMARY KEY(project_id,kind,namespace,key))"""
+        connection.execute(f"CREATE TABLE IF NOT EXISTS {readings_table}")
+        existing = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='caption_readings'"
+        ).fetchone()[0]
+        if "'vision'" not in existing:
+            # Schema 24 widens the kind check for local vision readings; every row is kept.
+            connection.execute("ALTER TABLE caption_readings RENAME TO caption_readings_23")
+            connection.execute(f"CREATE TABLE {readings_table}")
+            connection.execute("INSERT INTO caption_readings SELECT * FROM caption_readings_23")
+            connection.execute("DROP TABLE caption_readings_23")
         connection.execute("""CREATE TABLE IF NOT EXISTS camera_motion_settings (
             project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
             revision INTEGER NOT NULL CHECK(revision >= 1), settings TEXT NOT NULL)""")
-        connection.execute("PRAGMA user_version = 23")
+        connection.execute("PRAGMA user_version = 24")
     # Only generated staging names are ours. Unknown files are left untouched.
     for path in staging.glob("clip-*"):
         try:
