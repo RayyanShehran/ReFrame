@@ -3021,8 +3021,11 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     segments.append((a, b, detected))
             changes = merge_vision(changes, segments, total)
             elapsed = time.monotonic() - vision_started
-            # The remaining steps keep the reserve main had before the model ran.
-            deadline = min(overall_deadline - 10, deadline + elapsed)
+            # Building captions keeps main's reserve, and at least the time the added ones need.
+            deadline = min(
+                overall_deadline - 10,
+                max(deadline + elapsed, time.monotonic() + VISION_CUE_SECONDS),
+            )
             vision = {
                 "status": "stopped early" if vision_errors else "ran",
                 **counts,
