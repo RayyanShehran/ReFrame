@@ -1903,9 +1903,9 @@ def vision_fill(
         stats["reads"] += 1
         text, dropped = ask(frame, rect, images[frame])
         stats["dropped_no_letters"] += dropped
-        if text:
-            ink = glyph_color(images[frame], rect) if rect is not None else None
-            readings.append((frame, rect, text, ink))
+        ink = glyph_color(images[frame], rect) if text and rect is not None else None
+        # Guards apply per line: a whole-frame read returns every visible line at once.
+        readings += [(frame, rect, line, ink) for line in text.split("\n") if line]
     accepted, pending = {}, []
     for frame, rect, text, ink in readings:
         support = {
@@ -1920,16 +1920,20 @@ def vision_fill(
             accepted.setdefault(frame, []).append((rect, text, ink))
         else:
             pending.append((frame, rect, text, ink))
-    later = sorted({min(total - 1, f + offset) for f, _, _, _ in pending[:confirms]})
+    # One extra read per crop, shared by that crop's pending lines.
+    crops = {(f, id(rect)): (f, rect) for f, rect, _, _ in pending}  # rectangles are unhashable
+    crops = dict(list(crops.items())[:confirms])
+    later = sorted({min(total - 1, f + offset) for f, _ in crops.values()})
     later_images = decode(later) if later else {}
-    for number, (frame, rect, text, ink) in enumerate(pending):
+    again = {}
+    for key, (frame, rect) in crops.items():
         image = later_images.get(min(total - 1, frame + offset))
-        if number >= confirms or image is None:
-            stats["rejected_unconfirmed"] += 1
-            continue
-        stats["confirm_reads"] += 1
-        again, _ = ask(min(total - 1, frame + offset), rect, image)
-        if again and local_vision.confirms(text, again):
+        if image is not None:
+            stats["confirm_reads"] += 1
+            again[key] = ask(min(total - 1, frame + offset), rect, image)[0]
+    for frame, rect, text, ink in pending:
+        second = again.get((frame, id(rect)))
+        if second and local_vision.confirms(text, second):
             stats["confirmed_by_read"] += 1
             accepted.setdefault(frame, []).append((rect, text, ink))
         else:

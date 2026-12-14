@@ -98,6 +98,14 @@ def test_a_word_by_word_reveal_confirms_by_growing_the_same_words():
     assert not vision.confirms("", "anything")
 
 
+def test_a_line_is_confirmed_by_any_line_of_a_whole_frame_read():
+    frame = "Okay. But I'm never gonna\ndo any of that, anyway.\nWell, that's okay, too."
+    assert vision.confirms("Well, that's okay, too.", frame)
+    assert vision.confirms("do any of that, anyway. Well", frame)  # across a line break
+    assert not vision.confirms("that's okay", frame)  # must start where a line starts
+    assert not vision.confirms("Well, that's fine", frame)
+
+
 def test_ocr_or_handwriting_agreement_within_three_seconds_skips_the_extra_read():
     main = [(120, "Always"), (300, "Think I'll take that"), (900, "Maybe we")]
     assert vision.main_agrees("always", 135, main)

@@ -57,6 +57,16 @@ def test_lines_read_on_two_frames_are_kept_and_no_letter_lines_dropped():
     assert sorted(asked) == [300, 315, 450]
 
 
+def test_guards_apply_to_each_line_of_a_reading():
+    accepted, stats, asked = run_fill(
+        {300: "Okay. But I'm never gonna\nWell, that's okay, too.", 315: "Well that's okay too"}
+    )
+    # The shared line is read on two frames; the other needs (and fails) its extra read.
+    assert texts_of(accepted) == {300: ["Well, that's okay, too."], 315: ["Well that's okay too"]}
+    assert stats["confirm_reads"] == 1 and stats["rejected_unconfirmed"] == 1
+    assert sorted(asked) == [300, 308, 315]
+
+
 def test_ocr_agreement_skips_the_extra_read():
     accepted, stats, asked = run_fill({120: "Always"}, main=[(135, "always")])
     assert texts_of(accepted) == {120: ["Always"]}

@@ -103,9 +103,10 @@ def words(text):
 
 def confirms(first, second):
     """Guard 2: a second reading confirms the first when it has the same words, or the same words
-    followed by later ones (a word-by-word reveal)."""
-    a, b = words(first), words(second)
-    return bool(a) and b[: len(a)] == a
+    followed by later ones (a word-by-word reveal). The words may start on any line of the
+    second reading, since a whole-frame read also returns the caption's other lines."""
+    a, lines = words(first), second.split("\n")
+    return bool(a) and any(words("\n".join(lines[k:]))[: len(a)] == a for k in range(len(lines)))
 
 
 def main_agrees(text, frame, readings, window=90):
