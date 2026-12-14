@@ -1870,6 +1870,7 @@ def vision_fill(
     Guards: a reading with no letter is dropped; a reading seen on only one grid frame is kept
     when OCR or the handwriting model read the same words within 3 s, or when one extra read
     `offset` frames later has the same words (line breaks ignored) or those words plus later ones.
+    A line from a whole-frame read is kept only when OCR or the handwriting model agree.
     Returns ({frame: [(rect, text, ink)]}, stats)."""
     stats = dict.fromkeys(
         (
@@ -1879,6 +1880,7 @@ def vision_fill(
             "confirmed_by_main",
             "confirmed_by_read",
             "rejected_unconfirmed",
+            "rejected_scene_text",
             "accepted",
         ),
         0,
@@ -1909,6 +1911,15 @@ def vision_fill(
         readings += [(frame, rect, line, ink) for line in text.split("\n") if line]
     accepted, pending = {}, []
     for frame, rect, text, ink in readings:
+        if rect is None:
+            # A whole-frame read also returns signs and other scene text, which stays on screen
+            # and so repeats across frames; keep such a line only if main's OCR read it too.
+            if local_vision.main_agrees(text, frame, main_readings):
+                stats["confirmed_by_main"] += 1
+                accepted.setdefault(frame, []).append((rect, text, ink))
+            else:
+                stats["rejected_scene_text"] += 1
+            continue
         support = {
             other
             for other, _, seen, _ in readings

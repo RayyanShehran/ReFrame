@@ -24,7 +24,7 @@ def fake_decode(frames):
     return {f: Image.new("RGB", (640, 360), (f % 255, 40, 40)) for f in frames}
 
 
-def run_fill(texts, main=(), reads=120, confirms=40, gaps=None):
+def run_fill(texts, main=(), reads=120, confirms=40, gaps=None, rect=LINE):
     """texts: {frame: model reply}; returns (accepted, stats, frames the model was asked)."""
     asked = []
 
@@ -35,7 +35,7 @@ def run_fill(texts, main=(), reads=120, confirms=40, gaps=None):
     gaps = sorted({f for f in texts if f % 15 == 0}) if gaps is None else gaps
     accepted, stats = automatic.vision_fill(
         gaps,
-        lambda f: [LINE],
+        lambda f: [rect],
         fake_decode,
         read_text,
         list(main),
@@ -65,6 +65,15 @@ def test_guards_apply_to_each_line_of_a_reading():
     assert texts_of(accepted) == {300: ["Well, that's okay, too."], 315: ["Well that's okay too"]}
     assert stats["confirm_reads"] == 1 and stats["rejected_unconfirmed"] == 1
     assert sorted(asked) == [300, 308, 315]
+
+
+def test_whole_frame_lines_need_ocr_agreement():
+    # Scene text read on two whole frames (a birthday sign) is not a caption.
+    texts = {390: "Happy Birthday!", 420: "HAPPY BIRTHDAY\nbut who knows"}
+    accepted, stats, asked = run_fill(texts, main=[(450, "but who knows")], rect=None)
+    assert texts_of(accepted) == {420: ["but who knows"]}
+    assert stats["rejected_scene_text"] == 2 and stats["confirm_reads"] == 0
+    assert sorted(asked) == [390, 420]
 
 
 def test_ocr_agreement_skips_the_extra_read():
@@ -223,7 +232,9 @@ def test_a_slow_or_stuck_model_keeps_mains_result(local, monkeypatch):
     monkeypatch.setattr(
         automatic,
         "vision_fill",
-        lambda gaps, crops_for, *rest, **kw: original(gaps, lambda f: [None], *rest, **kw),
+        lambda gaps, crops_for, *rest, **kw: original(
+            gaps, lambda f: [automatic.VISION_DEFAULT_LINE], *rest, **kw
+        ),
     )
     cues, notes, evidence = detect("vision-stuck")
     assert [(c.start, c.end, c.text) for c in cues] == [(c.start, c.end, c.text) for c in off_cues]
@@ -248,11 +259,13 @@ def test_accurate_captions_fill_a_gap_and_reuse_cached_readings(local, monkeypat
     monkeypatch.setattr(local_vision, "available", lambda: (True, ""))
     monkeypatch.setattr(local_vision, "read", lambda *a: calls.append(a) or "HELLO THERE")
     original = automatic.vision_fill
-    # Blank gaps have no ink signal, so ask about whole frames as unresolved frames would.
+    # Blank gaps have no ink signal, so ask about a caption line as if discovery found one.
     monkeypatch.setattr(
         automatic,
         "vision_fill",
-        lambda gaps, crops_for, *rest, **kw: original(gaps, lambda f: [None], *rest, **kw),
+        lambda gaps, crops_for, *rest, **kw: original(
+            gaps, lambda f: [automatic.VISION_DEFAULT_LINE], *rest, **kw
+        ),
     )
     cues, notes, evidence = detect("vision-on")
     filled = [c for c in cues if c.text == "HELLO THERE"]
