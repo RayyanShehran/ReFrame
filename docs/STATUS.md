@@ -2,6 +2,23 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Beat snapping up to half a beat — 2026-12-15
+
+On-beat cuts now move to the output's music by up to 2 frames or less than half the local beat
+period. The cap was 2 frames, so an audio offset of 3+ frames moved nothing. The phase rule,
+the 2-frame on-beat test and the 3-frame minimum slot are unchanged. This is the first test on
+real music: a phonk car edit cut on the beat, with frame-stepped truth. Results are for the 32
+output cuts that are real cuts:
+
+| Audio offset | Within ±1 frame | Within ±50 ms | Mean error |
+|---|---|---|---|
+| 0 (unchanged) | 27 | 30 | 18.6 ms |
+| 0.05 s (unchanged) | 25 | 30 | 28.9 ms |
+| 0.10 s, before → after | 0 → 26 | 0 → 29 | 108 → 27.5 ms |
+
+No off-beat cut moved, and no slot is under 4 frames. Open: a 90 BPM reference is labelled
+103 BPM, and its beats are wrong for 4 s. Details are in [BEAT_SYNC.md](BEAT_SYNC.md).
+
 ## Accurate captions with a local vision model (opt-in) — 2026-12-15
 
 `REFRAME_ACCURATE_CAPTIONS=local` adds a local vision model (Ollama, `qwen2.5vl:3b`, loopback
