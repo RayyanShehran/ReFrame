@@ -278,6 +278,23 @@ Inspect a retained reference frame, select one caption region, choose English/Ar
 
 [One-time Tesseract 5.5.3 setup, pinned assets and limits](docs/REFERENCE_CAPTION_OCR.md). Ordinary recognition is offline; no TikTok request, scanning, download or transcription inference.
 
+## Accurate captions with a local vision model (optional, off by default)
+
+Automatic generation reads reference captions with OCR and a handwriting model. Accurate captions add a local vision model that reads only the caption moments those leave empty. It runs on this computer through [Ollama](https://ollama.com); no API key and no internet request is made while reading.
+
+1. Install Ollama for Windows and leave it running (it listens on `127.0.0.1:11434`).
+2. Pull the model once (about 3.2 GB): `ollama pull qwen2.5vl:3b`
+3. Turn the mode on in the PowerShell window that starts ReFrame, then start it:
+
+```powershell
+$env:REFRAME_ACCURATE_CAPTIONS='local'
+.\Start-ReFrame.ps1
+```
+
+`REFRAME_OLLAMA_URL` changes the Ollama address; only loopback addresses are accepted. If Ollama is not running or the model is missing, generation adds a notice and produces the same captions as without the mode.
+
+The model needs about 3 GB of free memory and adds time: about 3–4 s per read once loaded, and the first read after a restart can take from 20 s to 2 minutes while the model loads. Reads are capped per video (120, plus 40 confirmation reads, and 300 s) and cached per reference. A line read on only one frame is kept only if OCR read the same words nearby or a second read 0.25 s later agrees. Lines with no letters are dropped. Check filled captions in Customize: the model can still misread short or partly drawn words.
+
 
 ## Assisted reference-caption motion
 
