@@ -62,6 +62,29 @@ def test_on_beat_cuts_follow_the_music_when_it_is_offset():
     assert np.diff(snapped).tolist() == [30, 30, 30]  # Still every 2nd beat.
 
 
+def test_on_beat_cuts_follow_music_offset_by_more_than_two_frames():
+    reference_beats = [0.5 * k for k in range(1, 20)]
+    cuts = [30, 60, 90, 120]
+    music = [b - 0.10 for b in reference_beats]  # 3 frames early.
+    assert beats.snap(cuts, reference_beats, music, total_frames=300) == ([27, 57, 87, 117], 4)
+    music = [b - 7 * FRAME for b in reference_beats]  # Just under half the 15-frame beat.
+    assert beats.snap(cuts, reference_beats, music, total_frames=300) == ([23, 53, 83, 113], 4)
+
+
+def test_a_small_offset_moves_cuts_as_before():
+    reference_beats = [0.5 * k for k in range(1, 20)]
+    cuts = [30, 60, 90]
+    music = [b - 0.05 for b in reference_beats]  # 1.5 frames rounds to one frame.
+    assert beats.snap(cuts, reference_beats, music, total_frames=300) == ([29, 59, 89], 3)
+
+
+def test_a_cut_does_not_jump_half_a_beat_or_more_to_a_distant_music_beat():
+    reference_beats = [0.5 * k for k in range(1, 20)]
+    cuts = [30, 60]
+    music = [2.0 - 8 * FRAME]  # The only output beat: 8 frames from cut 60, 22 from cut 30.
+    assert beats.snap(cuts, reference_beats, music, total_frames=300) == (cuts, 0)
+
+
 def test_a_cut_keeps_its_phase_against_the_beat():
     reference_beats = [1.0, 2.0]
     cuts = [31]  # One frame after its beat.
@@ -78,8 +101,9 @@ def test_at_offset_zero_the_reference_cuts_are_kept_exactly():
 def test_off_beat_reference_cuts_are_not_snapped():
     reference_beats = [0.5 * k for k in range(1, 20)]
     cuts = [38, 68]  # A quarter second after the beat: deliberately off-beat.
-    music = [b - FRAME for b in reference_beats]
-    assert beats.snap(cuts, reference_beats, music, total_frames=300) == (cuts, 0)
+    for offset in (FRAME, 0.10):
+        music = [b - offset for b in reference_beats]
+        assert beats.snap(cuts, reference_beats, music, total_frames=300) == (cuts, 0)
 
 
 def test_no_clear_beats_falls_back_to_the_reference_cuts():
@@ -103,3 +127,11 @@ def test_snapping_never_makes_a_slot_shorter_than_three_frames():
     cuts = [30, 33, 36]
     music = [31 / 30]
     assert beats.snap(cuts, reference_beats, music, total_frames=90) == (cuts, 0)
+
+
+def test_a_wider_move_never_makes_a_slot_shorter_than_three_frames():
+    # Cut 26 is off-beat and stays; moving on-beat cut 30 three frames earlier would leave 1.
+    reference_beats = [0.5 * k for k in range(1, 20)]
+    cuts = [26, 30, 60]
+    music = [b - 0.10 for b in reference_beats]
+    assert beats.snap(cuts, reference_beats, music, total_frames=300) == ([26, 30, 57], 1)
