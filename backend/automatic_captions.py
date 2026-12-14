@@ -2919,7 +2919,9 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             vision_notes.append(message)
         else:
             vision_started = time.monotonic()
-            vision_deadline = min(overall_deadline - 10, vision_started + VISION_SECONDS)
+            # The model never takes the time main still has for building its captions.
+            reserve = max(0.0, deadline - vision_started)
+            vision_deadline = min(overall_deadline - 10 - reserve, vision_started + VISION_SECONDS)
             vision_namespace = caption_readings.identity(
                 source_identity, {"model": local_vision.MODEL, "prompts": "v1"}
             )
@@ -2932,7 +2934,9 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     cached_vision[0] += 1
                     return json.loads(saved)["text"]
                 remaining = vision_deadline - time.monotonic()
-                if vision_errors or remaining < 10:
+                if remaining < 10 and not vision_errors:
+                    vision_errors.append("out of time")
+                if vision_errors:
                     return "NONE"  # stopped: the rest of the gaps stay as main left them
                 try:
                     reply = local_vision.read(png, prompt, min(120, remaining - 5))
@@ -2976,9 +2980,13 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             main_readings = [
                 (f, d.text) for f, values in cache.items() for d in values if d.text not in ignored
             ]
-            accepted, counts = vision_fill(
-                gaps, crops_for, decode, read_text, main_readings, total=total
-            )
+            try:
+                accepted, counts = vision_fill(
+                    gaps, crops_for, decode, read_text, main_readings, total=total
+                )
+            except engine.ProbeTimeout:  # out of model time: keep main's result unchanged
+                accepted, counts = {}, {}
+                vision_errors.append("ProbeTimeout")
             segments = []
             for frame in sorted(accepted):
                 rows = sorted(accepted[frame], key=lambda r: (r[0] is None, r[0].y if r[0] else 0))
@@ -3018,7 +3026,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             }
             if vision_errors:
                 vision_notes.append(
-                    "Accurate captions stopped early: the local model did not answer."
+                    "Accurate captions stopped early: the local model was slow or did not answer."
                 )
             if segments:
                 vision_notes.append(

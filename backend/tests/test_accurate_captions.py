@@ -198,6 +198,37 @@ def test_accurate_captions_skip_cleanly_when_ollama_is_absent(local, monkeypatch
     assert on["vision"]["status"] == "unavailable" and off["vision"]["status"] == "off"
 
 
+def test_a_slow_or_stuck_model_keeps_mains_result(local, monkeypatch):
+    """A model that times out, or a model stage out of time, never changes main's captions."""
+    detect = caption_project(local)
+    off_cues, _, _ = detect("vision-off")
+    monkeypatch.setenv(local_vision.SETTING, "local")
+    monkeypatch.setattr(local_vision, "available", lambda: (True, ""))
+
+    def stuck(*a):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(local_vision, "read", stuck)
+    original = automatic.vision_fill
+    monkeypatch.setattr(
+        automatic,
+        "vision_fill",
+        lambda gaps, crops_for, *rest, **kw: original(gaps, lambda f: [None], *rest, **kw),
+    )
+    cues, notes, evidence = detect("vision-stuck")
+    assert [(c.start, c.end, c.text) for c in cues] == [(c.start, c.end, c.text) for c in off_cues]
+    assert evidence["vision"]["status"] == "stopped early"
+    assert any("stopped early" in note for note in notes)
+
+    def out_of_time(*a, **kw):
+        raise automatic.engine.ProbeTimeout("deadline")
+
+    monkeypatch.setattr(automatic, "vision_fill", out_of_time)
+    cues, _, evidence = detect("vision-late")
+    assert [(c.start, c.end, c.text) for c in cues] == [(c.start, c.end, c.text) for c in off_cues]
+    assert evidence["vision"]["status"] == "stopped early"
+
+
 def test_accurate_captions_fill_a_gap_and_reuse_cached_readings(local, monkeypatch):
     """Mocked model: gaps get a caption, main's cue stays, and reruns hit the cache."""
     detect = caption_project(local)
