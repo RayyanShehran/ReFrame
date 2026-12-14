@@ -1811,20 +1811,22 @@ def discovery_images(source, video, frames, canvas, directory, stop, deadline, m
                     yield index, image.convert("RGB")
 
 
-def gap_frames(changes, grid, total):
-    """Grid frames where main's tracked captions show nothing."""
-    covered = [
-        (start, changes[i + 1][0] if i + 1 < len(changes) else total)
-        for i, (start, detected) in enumerate(changes)
-        if detected is not None
-    ]
-    return [f for f in grid if not any(a <= f < b for a, b in covered)]
+def free_pieces(covered, a, b):
+    """Parts of [a, b) that no (start, end) interval in covered overlaps."""
+    pieces = [(a, b)]
+    for start, end in covered:
+        pieces = [
+            part
+            for x, y in pieces
+            for part in ((x, min(y, start)), (max(x, end), y))
+            if part[0] < part[1]
+        ]
+    return pieces
 
 
-def gap_end(changes, frame, total):
-    """End of a grid frame's 0.5 s slot, cut at the next caption main shows."""
-    later = [f for f, d in changes if d is not None and f > frame]
-    return min([frame + 15, total, *later])
+def gap_frames(covered, grid, total):
+    """Grid frames whose 0.5 s slot is at least partly free of main's captions."""
+    return [f for f in grid if free_pieces(covered, f, min(f + 15, total))]
 
 
 def vision_crop(image, rect):
@@ -1937,28 +1939,30 @@ def vision_fill(
 
 
 def merge_vision(changes, segments, total):
-    """Insert (start, end, detection) vision segments into main's gaps; main is never replaced."""
+    """Lay (start, end, detection) vision segments over main's changes in the free time.
+
+    Segments only cover time main's kept captions leave free, so main's captions are never
+    replaced; what main showed before a segment resumes after it."""
     if not segments:
         return changes
-    starts = {start for start, _, _ in segments}
-    main_frames = {f for f, _ in changes}
-    out = [(f, d) for f, d in changes if not (d is None and f in starts)]
-    for start, end, detected in segments:
-        out.append((start, detected))
-        if end < total and end not in starts and end not in main_frames:
-            out.append((end, None))
-    out.sort(key=lambda row: row[0])
+
+    def main_at(frame):
+        return next((d for f, d in reversed(changes) if f <= frame), None)
+
+    def vision_at(frame):
+        return next((d for a, b, d in segments if a <= frame < b), None)
+
+    frames = {f for f, _ in changes} | {a for a, _, _ in segments}
+    frames |= {b for _, b, _ in segments if b < total}
     merged = []
-    for frame, detected in out:
+    for frame in sorted(frames):
+        detected = vision_at(frame) or main_at(frame)
+        previous = merged[-1][1] if merged else None
         if (
-            merged
-            and detected is not None
-            and merged[-1][1] is not None
-            and (
-                merged[-1][1].recognizer == "vision"
-                and detected.recognizer == "vision"
-                and merged[-1][1].text == detected.text
-            )
+            detected is not None
+            and previous is not None
+            and detected.recognizer == previous.recognizer == "vision"
+            and detected.text == previous.text
         ):
             continue  # the same reading over consecutive slots is one caption
         merged.append((frame, detected))
@@ -2853,7 +2857,61 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         if len(excluded) < 30:
             excluded[text] = {"start": first / 30, "end": total / 30, "text": text}
     changes = [(f, None if d and d.text in ignored else d) for f, d in changes]
-    vision, vision_notes = {"status": "off"}, []
+    stable = Counter(
+        vote_key(d.text)
+        for _, values in sorted(cache.items())
+        if (d := dominant(values, ignored)) is not None
+    )
+    if frame_window is not None:
+        unresolved[first] = (
+            "Only a diagnostic interval was observed; the full track is not certified"
+        )
+
+    def supports(frame):
+        d = dominant(cache.get(frame, []), ignored)
+        return (
+            frame in {0, total} or frame in absent_frames or d is not None and reliable_wording(d)
+        )
+
+    def screen(start, end, detected, notes):
+        """The caption to show for one change, or None; review reasons go into notes."""
+        vision_line = detected.recognizer == "vision"  # already guarded and confirmed
+        if not vision_line and any(
+            start <= frame < end and reason == "Credible recognizers disagree"
+            for frame, reason in unresolved.items()
+        ):
+            notes[start] = "Credible recognizers disagree"
+            return None
+        block = detected
+        if not vision_line and not reliable_wording(detected):
+            supported = [
+                d
+                for f, values in cache.items()
+                for d in values
+                if abs(f - start) <= 90
+                and reliable_wording(d)
+                and word_key(d.text) == word_key(detected.text)
+                and overlaps_line(d.rectangle, detected.rectangle)
+            ]
+            if supported:
+                detected = replace(
+                    max(supported, key=lambda d: d.confidence),
+                    rectangle=detected.rectangle,
+                    ink=detected.ink,
+                )
+            elif (partial := reliable_lines(detected, cache, start)) is not None:
+                detected = partial
+                notes[start] = "An unreadable line was left out; check the remaining lines"
+            else:
+                notes[start] = "Wording is unresolved; no missing words were supplied"
+                return None
+        # Stability is judged on the observed caption, not on its readable subset.
+        if end - start < 3 or (not vision_line and stable[vote_key(block.text)] < 2):
+            notes[start] = "Brief or isolated wording needs review"
+            return None
+        return detected
+
+    vision, vision_notes, vision_dropped = {"status": "off"}, [], set()
     if local_vision.enabled() and frame_window is None:
         ready, message = local_vision.available()
         if not ready:
@@ -2901,8 +2959,20 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                 rows = [rect for rect, _ in scan_signatures.get(frame, [])]
                 return rows or ([None] if frame in unresolved or suspect_regions.get(frame) else [])
 
+            # Which of main's changes become captions; the rest of the timeline is free.
+            outcome = [
+                (a, b, d, d is not None and b > a and screen(a, b, d, {}) is not None)
+                for a, b, d in (
+                    (f, changes[i + 1][0] if i + 1 < len(changes) else total, d)
+                    for i, (f, d) in enumerate(changes)
+                )
+            ]
+            covered = [(a, b) for a, b, _, shown in outcome if shown]
+            shown_ids = {id(d) for _, _, d, shown in outcome if shown}
+            # A dropped change cut short by a filled caption stays dropped.
+            vision_dropped = {id(d) for _, _, d, shown in outcome if d and not shown} - shown_ids
             grid = sorted(f for f in discovery if first <= f < total)
-            gaps = discovery_order(gap_frames(changes, grid, total))
+            gaps = discovery_order(gap_frames(covered, grid, total))
             main_readings = [
                 (f, d.text) for f, values in cache.items() for d in values if d.text not in ignored
             ]
@@ -2933,7 +3003,8 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     frame_index=frame,
                     recognizer="vision",
                 )
-                segments.append((frame, gap_end(changes, frame, total), detected))
+                for a, b in free_pieces(covered, frame, min(frame + 15, total)):
+                    segments.append((a, b, detected))
             changes = merge_vision(changes, segments, total)
             elapsed = time.monotonic() - vision_started
             # The remaining steps keep the reserve main had before the model ran.
@@ -2954,22 +3025,6 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     "Accurate captions: a local model filled captions main could not read; "
                     "check their wording in Customize."
                 )
-    stable = Counter(
-        vote_key(d.text)
-        for _, values in sorted(cache.items())
-        if (d := dominant(values, ignored)) is not None
-    )
-    if frame_window is not None:
-        unresolved[first] = (
-            "Only a diagnostic interval was observed; the full track is not certified"
-        )
-
-    def supports(frame):
-        d = dominant(cache.get(frame, []), ignored)
-        return (
-            frame in {0, total} or frame in absent_frames or d is not None and reliable_wording(d)
-        )
-
     preserve_saved_analysis = match.read(project_id, deadline)["revision"] > 0
     cues, notes, observations = [], [], []
     if ignored:
@@ -3032,40 +3087,10 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         end = changes[i + 1][0] if i + 1 < len(changes) else total
         if detected is None or end <= start:
             continue
-        vision_line = detected.recognizer == "vision"  # already guarded and confirmed
-        if not vision_line and any(
-            start <= frame < end and reason == "Credible recognizers disagree"
-            for frame, reason in unresolved.items()
-        ):
-            unresolved[start] = "Credible recognizers disagree"
+        kept = screen(start, end, detected, unresolved)
+        if kept is None or id(detected) in vision_dropped:
             continue
-        block = detected
-        if not vision_line and not reliable_wording(detected):
-            supported = [
-                d
-                for f, values in cache.items()
-                for d in values
-                if abs(f - start) <= 90
-                and reliable_wording(d)
-                and word_key(d.text) == word_key(detected.text)
-                and overlaps_line(d.rectangle, detected.rectangle)
-            ]
-            if supported:
-                detected = replace(
-                    max(supported, key=lambda d: d.confidence),
-                    rectangle=detected.rectangle,
-                    ink=detected.ink,
-                )
-            elif (partial := reliable_lines(detected, cache, start)) is not None:
-                detected = partial
-                unresolved[start] = "An unreadable line was left out; check the remaining lines"
-            else:
-                unresolved[start] = "Wording is unresolved; no missing words were supplied"
-                continue
-        # Stability is judged on the observed caption, not on its readable subset.
-        if end - start < 3 or (not vision_line and stable[vote_key(block.text)] < 2):
-            unresolved[start] = "Brief or isolated wording needs review"
-            continue
+        detected = kept
         if len(cues) >= 200:
             raise ReferenceError(
                 413, "caption_cue_limit", "More than 200 captions were detected. Open Customize."

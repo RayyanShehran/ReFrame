@@ -95,26 +95,29 @@ def test_model_reads_are_capped_per_video():
 def test_readings_fill_only_the_gaps_main_leaves():
     a = automatic.Detection("Main caption", LINE, 90)
     b = automatic.Detection("Later main caption", LINE, 90)
+    dropped = automatic.Detection("Dropped by main", LINE, 90)
     v = automatic.Detection("Recovered", LINE, 90, recognizer="vision")
     w = automatic.Detection("Recovered more", LINE, 90, recognizer="vision")
-    changes = [(0, a), (60, None), (120, b)]
-    merged = automatic.merge_vision(changes, [(60, 75, v), (75, 90, v), (90, 105, w)], 300)
+    changes = [(0, a), (60, dropped), (120, b)]
+    segments = [(60, 75, v), (75, 90, v), (90, 100, w)]
+    merged = automatic.merge_vision(changes, segments, 300)
     assert [(f, d.text if d else None) for f, d in merged] == [
         (0, "Main caption"),
         (60, "Recovered"),
         (90, "Recovered more"),
-        (105, None),
+        (100, "Dropped by main"),  # what main showed resumes; the cue loop drops it again
         (120, "Later main caption"),
     ]
     assert automatic.merge_vision(changes, [], 300) == changes
 
 
-def test_gap_segments_never_cover_a_main_caption():
-    a = automatic.Detection("Main caption", LINE, 90)
-    changes = [(0, None), (40, a), (80, None)]
-    assert automatic.gap_frames(changes, [0, 15, 30, 45, 60, 75, 90], 120) == [0, 15, 30, 90]
-    assert automatic.gap_end(changes, 30, 120) == 40
-    assert automatic.gap_end(changes, 90, 120) == 105
+def test_gaps_are_the_time_main_captions_leave_free():
+    covered = [(40, 80), (100, 200)]
+    assert automatic.free_pieces(covered, 30, 45) == [(30, 40)]
+    assert automatic.free_pieces(covered, 75, 90) == [(80, 90)]  # a sliver after a caption
+    assert automatic.free_pieces(covered, 45, 60) == []
+    grid = [0, 15, 30, 45, 60, 75, 90, 105, 195]
+    assert automatic.gap_frames(covered, grid, 205) == [0, 15, 30, 75, 90, 195]
 
 
 def caption_project(local):
