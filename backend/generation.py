@@ -997,7 +997,7 @@ async def worker(project_id, operation_id, data, stop):
                 project_id,
                 operation.options.captions,
                 stop,
-                min(deadline, time.monotonic() + automatic_captions.TOTAL_SECONDS),
+                min(deadline, time.monotonic() + automatic_captions.time_budget()),
                 operation,
                 advance="captions",
             )
@@ -1108,7 +1108,7 @@ def prepare_captions(project_id, mode, stop, deadline, operation):
                     review.cues,
                     directory,
                     stop,
-                    min(deadline, time.monotonic() + automatic_captions.TOTAL_SECONDS),
+                    min(deadline, time.monotonic() + automatic_captions.time_budget()),
                 )
                 notices = list(review.notices)
                 evidence = review.evidence.model_dump(mode="json")
@@ -1196,7 +1196,7 @@ def prepare_captions(project_id, mode, stop, deadline, operation):
                         cues,
                         directory,
                         stop,
-                        min(deadline, time.monotonic() + automatic_captions.TOTAL_SECONDS),
+                        min(deadline, time.monotonic() + automatic_captions.time_budget()),
                     )
         selected_sequence = sequence.read(project_id).sequence
         values = dict(

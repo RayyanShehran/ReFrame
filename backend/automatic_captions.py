@@ -24,6 +24,7 @@ import font_assets as fonts
 import font_match as match
 import framing
 import handwriting_ocr as handwriting
+import local_vision
 import reference_engine as engine
 import reference_motion as motion
 import video_render as render
@@ -33,6 +34,19 @@ METHOD = "visible-tsv-adaptive-v22"
 MAX_READS = 600
 MAX_APPEARANCES = 8
 TOTAL_SECONDS = 300
+# Accurate captions (optional local vision model): model reads per video, extra confirmation
+# reads, and their own time on top of TOTAL_SECONDS, so main's stages keep their budget.
+VISION_READS = 120
+VISION_CONFIRMS = 40
+VISION_SECONDS = 300
+VISION_OFFSET = 8  # a confirmation read about 0.25 s later
+VISION_CUE_SECONDS = 90  # time kept to style (font-fit) the captions the model adds
+VISION_DEFAULT_LINE = match.Rectangle(x=0.1, y=0.72, width=0.8, height=0.06)
+
+
+def time_budget():
+    """The caption read's time limit: main's, plus the vision model's when the mode is on."""
+    return TOTAL_SECONDS + (VISION_SECONDS if local_vision.enabled() else 0)
 
 
 @dataclass
@@ -1727,11 +1741,11 @@ def validate_handwriting(raw, names, *, allow_partial=False):
         ) from None
 
 
-def discovery_images(source, video, frames, canvas, directory, stop, deadline):
+def discovery_images(source, video, frames, canvas, directory, stop, deadline, max_edge=960):
     """Four lossless thumbnails per owned batch; no OCR or model inference here."""
     from PIL import Image
 
-    factor = min(1, 960 / max(canvas))
+    factor = min(1, max_edge / max(canvas)) if max_edge else 1
     size = tuple(max(2, math.floor(v * factor / 2) * 2) for v in canvas)
     try:
         origin = float(video.get("start_time", "nan"))
@@ -1796,6 +1810,179 @@ def discovery_images(source, video, frames, canvas, directory, stop, deadline):
                 color.guard(stop, deadline)
                 with Image.open(path) as image:
                     yield index, image.convert("RGB")
+
+
+def free_pieces(covered, a, b):
+    """Parts of [a, b) that no (start, end) interval in covered overlaps."""
+    pieces = [(a, b)]
+    for start, end in covered:
+        pieces = [
+            part
+            for x, y in pieces
+            for part in ((x, min(y, start)), (max(x, end), y))
+            if part[0] < part[1]
+        ]
+    return pieces
+
+
+def gap_frames(covered, grid, total):
+    """Grid frames whose 0.5 s slot is at least partly free of main's captions."""
+    return [f for f in grid if free_pieces(covered, f, min(f + 15, total))]
+
+
+def vision_crop(image, rect):
+    """PNG of one line (the discovery rectangle, padded so no glyph is clipped) or the frame."""
+    if rect is None:
+        scale = min(1.0, 960 / max(image.size))
+        part = image.resize((round(image.width * scale), round(image.height * scale)))
+    else:
+        w, h, px, py = image.width, image.height, rect.width * 0.04, rect.height * 0.35
+        part = image.crop(
+            (
+                max(0, round((rect.x - px) * w)),
+                max(0, round((rect.y - py) * h)),
+                min(w, round((rect.x + rect.width + px) * w)),
+                min(h, round((rect.y + rect.height + py) * h)),
+            )
+        )
+    out = io.BytesIO()
+    part.save(out, format="PNG")
+    return out.getvalue()
+
+
+def vision_fill(
+    gaps,
+    crops_for,
+    decode,
+    read_text,
+    main_readings,
+    *,
+    total,
+    reads=VISION_READS,
+    confirms=VISION_CONFIRMS,
+    offset=VISION_OFFSET,
+):
+    """Read caption crops in main's gaps with the local model and keep only guarded lines.
+
+    gaps: grid frames where main shows no caption. crops_for(frame) -> rectangles (None: the
+    whole frame). decode(frames) -> {frame: image}. read_text(frame, rect, png, prompt) -> reply.
+    main_readings: (frame, text) OCR and handwriting-model readings.
+    Guards: a reading with no letter is dropped; a reading seen on only one grid frame is kept
+    when OCR or the handwriting model read the same words within 3 s, or when one extra read
+    `offset` frames later has the same words (line breaks ignored) or those words plus later ones.
+    A line from a whole-frame read is kept only when OCR or the handwriting model agree.
+    Returns ({frame: [(rect, text, ink)]}, stats)."""
+    stats = dict.fromkeys(
+        (
+            "reads",
+            "confirm_reads",
+            "dropped_no_letters",
+            "confirmed_by_main",
+            "confirmed_by_read",
+            "rejected_unconfirmed",
+            "rejected_scene_text",
+            "accepted",
+        ),
+        0,
+    )
+    plan = [(f, rect) for f in gaps for rect in crops_for(f)][:reads]
+    images = decode(sorted({f for f, _ in plan})) if plan else {}
+
+    def ask(frame, rect, image):
+        prompt = local_vision.FRAME_PROMPT if rect is None else local_vision.LINE_PROMPT
+        reply = read_text(frame, rect, vision_crop(image, rect), prompt).strip()
+        lines = [
+            line.strip()
+            for line in reply.split("\n")
+            if line.strip() and line.strip().upper() != "NONE"
+        ]
+        kept = [line for line in lines if local_vision.has_letters(line)]
+        return "\n".join(kept), len(lines) - len(kept)
+
+    readings = []
+    for frame, rect in plan:
+        if frame not in images:
+            continue
+        stats["reads"] += 1
+        text, dropped = ask(frame, rect, images[frame])
+        stats["dropped_no_letters"] += dropped
+        ink = glyph_color(images[frame], rect) if text and rect is not None else None
+        # Guards apply per line: a whole-frame read returns every visible line at once.
+        readings += [(frame, rect, line, ink) for line in text.split("\n") if line]
+    accepted, pending = {}, []
+    for frame, rect, text, ink in readings:
+        if rect is None:
+            # A whole-frame read also returns signs and other scene text, which stays on screen
+            # and so repeats across frames; keep such a line only if main's OCR read it too.
+            if local_vision.main_agrees(text, frame, main_readings):
+                stats["confirmed_by_main"] += 1
+                accepted.setdefault(frame, []).append((rect, text, ink))
+            else:
+                stats["rejected_scene_text"] += 1
+            continue
+        support = {
+            other
+            for other, _, seen, _ in readings
+            if abs(other - frame) <= 90 and local_vision.words(seen) == local_vision.words(text)
+        }
+        if len(support) >= 2:
+            accepted.setdefault(frame, []).append((rect, text, ink))
+        elif local_vision.main_agrees(text, frame, main_readings):
+            stats["confirmed_by_main"] += 1
+            accepted.setdefault(frame, []).append((rect, text, ink))
+        else:
+            pending.append((frame, rect, text, ink))
+    # One extra read per crop, shared by that crop's pending lines.
+    crops = {(f, id(rect)): (f, rect) for f, rect, _, _ in pending}  # rectangles are unhashable
+    crops = dict(list(crops.items())[:confirms])
+    later = sorted({min(total - 1, f + offset) for f, _ in crops.values()})
+    later_images = decode(later) if later else {}
+    again = {}
+    for key, (frame, rect) in crops.items():
+        image = later_images.get(min(total - 1, frame + offset))
+        if image is not None:
+            stats["confirm_reads"] += 1
+            again[key] = ask(min(total - 1, frame + offset), rect, image)[0]
+    for frame, rect, text, ink in pending:
+        second = again.get((frame, id(rect)))
+        if second and local_vision.confirms(text, second):
+            stats["confirmed_by_read"] += 1
+            accepted.setdefault(frame, []).append((rect, text, ink))
+        else:
+            stats["rejected_unconfirmed"] += 1
+    stats["accepted"] = sum(len(rows) for rows in accepted.values())
+    return accepted, stats
+
+
+def merge_vision(changes, segments, total):
+    """Lay (start, end, detection) vision segments over main's changes in the free time.
+
+    Segments only cover time main's kept captions leave free, so main's captions are never
+    replaced; what main showed before a segment resumes after it."""
+    if not segments:
+        return changes
+
+    def main_at(frame):
+        return next((d for f, d in reversed(changes) if f <= frame), None)
+
+    def vision_at(frame):
+        return next((d for a, b, d in segments if a <= frame < b), None)
+
+    frames = {f for f, _ in changes} | {a for a, _, _ in segments}
+    frames |= {b for _, b, _ in segments if b < total}
+    merged = []
+    for frame in sorted(frames):
+        detected = vision_at(frame) or main_at(frame)
+        previous = merged[-1][1] if merged else None
+        if (
+            detected is not None
+            and previous is not None
+            and detected.recognizer == previous.recognizer == "vision"
+            and detected.text == previous.text
+        ):
+            continue  # the same reading over consecutive slots is one caption
+        merged.append((frame, detected))
+    return merged
 
 
 def recognition_frames(signatures):
@@ -2702,12 +2889,177 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             frame in {0, total} or frame in absent_frames or d is not None and reliable_wording(d)
         )
 
+    def screen(start, end, detected, notes):
+        """The caption to show for one change, or None; review reasons go into notes."""
+        vision_line = detected.recognizer == "vision"  # already guarded and confirmed
+        if not vision_line and any(
+            start <= frame < end and reason == "Credible recognizers disagree"
+            for frame, reason in unresolved.items()
+        ):
+            notes[start] = "Credible recognizers disagree"
+            return None
+        block = detected
+        if not vision_line and not reliable_wording(detected):
+            supported = [
+                d
+                for f, values in cache.items()
+                for d in values
+                if abs(f - start) <= 90
+                and reliable_wording(d)
+                and word_key(d.text) == word_key(detected.text)
+                and overlaps_line(d.rectangle, detected.rectangle)
+            ]
+            if supported:
+                detected = replace(
+                    max(supported, key=lambda d: d.confidence),
+                    rectangle=detected.rectangle,
+                    ink=detected.ink,
+                )
+            elif (partial := reliable_lines(detected, cache, start)) is not None:
+                detected = partial
+                notes[start] = "An unreadable line was left out; check the remaining lines"
+            else:
+                notes[start] = "Wording is unresolved; no missing words were supplied"
+                return None
+        # Stability is judged on the observed caption, not on its readable subset.
+        if end - start < 3 or (not vision_line and stable[vote_key(block.text)] < 2):
+            notes[start] = "Brief or isolated wording needs review"
+            return None
+        return detected
+
+    vision, vision_notes, vision_dropped = {"status": "off"}, [], set()
+    if local_vision.enabled() and frame_window is None:
+        ready, message = local_vision.available()
+        if not ready:
+            vision = {"status": "unavailable"}
+            vision_notes.append(message)
+        else:
+            vision_started = time.monotonic()
+            # The model never takes the time main still has for building its captions, nor
+            # the time needed to style the captions it adds.
+            reserve = max(VISION_CUE_SECONDS, deadline - vision_started)
+            vision_deadline = min(overall_deadline - 10 - reserve, vision_started + VISION_SECONDS)
+            vision_namespace = caption_readings.identity(
+                source_identity, {"model": local_vision.MODEL, "prompts": "v1"}
+            )
+            cached_vision, vision_errors = [0], []
+
+            def read_text(frame, rect, png, prompt):
+                key = hashlib.sha256(png + prompt.encode()).hexdigest()
+                saved = caption_readings.read(project_id, "vision", vision_namespace, key)
+                if saved is not None:
+                    cached_vision[0] += 1
+                    return json.loads(saved)["text"]
+                remaining = vision_deadline - time.monotonic()
+                if remaining < 10 and not vision_errors:
+                    vision_errors.append("out of time")
+                if vision_errors:
+                    return "NONE"  # stopped: the rest of the gaps stay as main left them
+                try:
+                    reply = local_vision.read(png, prompt, min(120, remaining - 5))
+                except (OSError, ValueError, KeyError) as error:
+                    vision_errors.append(type(error).__name__)
+                    return "NONE"
+                caption_readings.save(
+                    project_id,
+                    "vision",
+                    vision_namespace,
+                    key,
+                    json.dumps({"text": reply[:1500]}).encode(),
+                )
+                return reply
+
+            def decode(wanted):
+                return dict(
+                    discovery_images(
+                        source, video, wanted, canvas, directory, stop, vision_deadline, None
+                    )
+                )
+
+            def crops_for(frame):
+                rows = [rect for rect, _ in scan_signatures.get(frame, [])]
+                return rows or ([None] if frame in unresolved or suspect_regions.get(frame) else [])
+
+            # Which of main's changes become captions; the rest of the timeline is free.
+            outcome = [
+                (a, b, d, d is not None and b > a and screen(a, b, d, {}) is not None)
+                for a, b, d in (
+                    (f, changes[i + 1][0] if i + 1 < len(changes) else total, d)
+                    for i, (f, d) in enumerate(changes)
+                )
+            ]
+            covered = [(a, b) for a, b, _, shown in outcome if shown]
+            shown_ids = {id(d) for _, _, d, shown in outcome if shown}
+            # A dropped change cut short by a filled caption stays dropped.
+            vision_dropped = {id(d) for _, _, d, shown in outcome if d and not shown} - shown_ids
+            grid = sorted(f for f in discovery if first <= f < total)
+            gaps = discovery_order(gap_frames(covered, grid, total))
+            main_readings = [
+                (f, d.text) for f, values in cache.items() for d in values if d.text not in ignored
+            ]
+            try:
+                accepted, counts = vision_fill(
+                    gaps, crops_for, decode, read_text, main_readings, total=total
+                )
+            except engine.ProbeTimeout:  # out of model time: keep main's result unchanged
+                accepted, counts = {}, {}
+                vision_errors.append("ProbeTimeout")
+            segments = []
+            for frame in sorted(accepted):
+                rows = sorted(accepted[frame], key=lambda r: (r[0] is None, r[0].y if r[0] else 0))
+                rects = [r for r, _, _ in rows if r is not None]
+                box = (
+                    match.Rectangle(
+                        x=min(r.x for r in rects),
+                        y=min(r.y for r in rects),
+                        width=max(r.x + r.width for r in rects) - min(r.x for r in rects),
+                        height=max(r.y + r.height for r in rects) - min(r.y for r in rects),
+                    )
+                    if rects
+                    else VISION_DEFAULT_LINE
+                )
+                detected = Detection(
+                    "\n".join(text for _, text, _ in rows),
+                    box,
+                    90.0,
+                    ink=next((ink for _, _, ink in rows if ink), "#FFFFFF"),
+                    glyph_height=rects[0].height if rects else None,
+                    minimum_confidence=90.0,
+                    frame_index=frame,
+                    recognizer="vision",
+                )
+                for a, b in free_pieces(covered, frame, min(frame + 15, total)):
+                    segments.append((a, b, detected))
+            changes = merge_vision(changes, segments, total)
+            elapsed = time.monotonic() - vision_started
+            # Building captions keeps main's reserve, and at least the time the added ones need.
+            deadline = min(
+                overall_deadline - 10,
+                max(deadline + elapsed, time.monotonic() + VISION_CUE_SECONDS),
+            )
+            vision = {
+                "status": "stopped early" if vision_errors else "ran",
+                **counts,
+                "cached": cached_vision[0],
+                "seconds": round(elapsed, 1),
+                "segments": len(segments),
+            }
+            if vision_errors:
+                vision_notes.append(
+                    "Accurate captions stopped early: the local model was slow or did not answer."
+                )
+            if segments:
+                vision_notes.append(
+                    "Accurate captions: a local model filled captions main could not read; "
+                    "check their wording in Customize."
+                )
     preserve_saved_analysis = match.read(project_id, deadline)["revision"] > 0
     cues, notes, observations = [], [], []
     if ignored:
         notes.append(
             "Persistent edge text was excluded as likely logos/usernames; check Customize."
         )
+    notes.extend(vision_notes)
     styles = {}
     baselines = {}
     partial_fits = 0
@@ -2763,39 +3115,10 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         end = changes[i + 1][0] if i + 1 < len(changes) else total
         if detected is None or end <= start:
             continue
-        if any(
-            start <= frame < end and reason == "Credible recognizers disagree"
-            for frame, reason in unresolved.items()
-        ):
-            unresolved[start] = "Credible recognizers disagree"
+        kept = screen(start, end, detected, unresolved)
+        if kept is None or id(detected) in vision_dropped:
             continue
-        block = detected
-        if not reliable_wording(detected):
-            supported = [
-                d
-                for f, values in cache.items()
-                for d in values
-                if abs(f - start) <= 90
-                and reliable_wording(d)
-                and word_key(d.text) == word_key(detected.text)
-                and overlaps_line(d.rectangle, detected.rectangle)
-            ]
-            if supported:
-                detected = replace(
-                    max(supported, key=lambda d: d.confidence),
-                    rectangle=detected.rectangle,
-                    ink=detected.ink,
-                )
-            elif (partial := reliable_lines(detected, cache, start)) is not None:
-                detected = partial
-                unresolved[start] = "An unreadable line was left out; check the remaining lines"
-            else:
-                unresolved[start] = "Wording is unresolved; no missing words were supplied"
-                continue
-        # Stability is judged on the observed caption, not on its readable subset.
-        if end - start < 3 or stable[vote_key(block.text)] < 2:
-            unresolved[start] = "Brief or isolated wording needs review"
-            continue
+        detected = kept
         if len(cues) >= 200:
             raise ReferenceError(
                 413, "caption_cue_limit", "More than 200 captions were detected. Open Customize."
@@ -3028,6 +3351,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             "reading_budget_exhausted": time.monotonic() >= frame_deadline - 20,
             "discovery_budget_exhausted": discovery_exhausted,
             "discovery_seconds": discovery_seconds,
+            "vision": vision,
             "recognition_frames": len(recognition),
             "unreadable_samples": len(completion["unresolved_regions"]),
             "completion": completion,

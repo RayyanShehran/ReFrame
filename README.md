@@ -89,7 +89,7 @@ Export summarizes saved revisions, recipe strength, audio, captions and framing.
 
 Run one backend process bound to `127.0.0.1`. This is a single-user local app with no authentication, suitable only for the local machine. Do not expose it to the network or run multiple workers.
 
-- `data/reframe.sqlite3`: project snapshots, clips, reference media, independent analyses, recipes, plans, audio settings, captions and render records. Python's [sqlite3 module](https://docs.python.org/3.12/library/sqlite3.html) uses separate worker-owned connections, parameterized SQL, explicit transactions, foreign keys and schema version 23; startup migrates earlier supported versions while preserving saved projects and results.
+- `data/reframe.sqlite3`: project snapshots, clips, reference media, independent analyses, recipes, plans, audio settings, captions and render records. Python's [sqlite3 module](https://docs.python.org/3.12/library/sqlite3.html) uses separate worker-owned connections, parameterized SQL, explicit transactions, foreign keys and schema version 24; startup migrates earlier supported versions while preserving saved projects and results.
 - `data/project-staging/`: generated names for unfinished project uploads and scoped multipart spools.
 - `data/projects/<UUID>/`: separate generated names for retained user clips and reference media. Original clip filenames are display data. API responses never include filesystem paths.
 - `data/reference-staging/<operation UUID>/`: downloader fragments, media and bounded tool output for the current reference operation.
@@ -277,6 +277,23 @@ This is responsive local editing, not phone-network access. Servers retain loopb
 Inspect a retained reference frame, select one caption region, choose English/Arabic/combined and explicitly **Extract text from this region**. Review/correct the proposal, then Apply to the reference matching field. Font ranking and selection remain explicit; your own caption words, times and style are unchanged. Applied text restores once used in a saved font comparison. Missing assets, busy workers or unreadable regions retain manual entry.
 
 [One-time Tesseract 5.5.3 setup, pinned assets and limits](docs/REFERENCE_CAPTION_OCR.md). Ordinary recognition is offline; no TikTok request, scanning, download or transcription inference.
+
+## Accurate captions with a local vision model (optional, off by default)
+
+Automatic generation reads reference captions with OCR and a handwriting model. Accurate captions add a local vision model that reads only the caption moments those leave empty. It runs on this computer through [Ollama](https://ollama.com); no API key and no internet request is made while reading.
+
+1. Install Ollama for Windows and leave it running (it listens on `127.0.0.1:11434`).
+2. Pull the model once (about 3.2 GB): `ollama pull qwen2.5vl:3b`
+3. Turn the mode on in the PowerShell window that starts ReFrame, then start it:
+
+```powershell
+$env:REFRAME_ACCURATE_CAPTIONS='local'
+.\Start-ReFrame.ps1
+```
+
+`REFRAME_OLLAMA_URL` changes the Ollama address; only loopback addresses are accepted. If Ollama is not running or the model is missing, generation adds a notice and produces the same captions as without the mode.
+
+The model needs about 3 GB of free memory and adds time: about 3–4 s per read once loaded, and the first read after a restart can take from 20 s to 2 minutes while the model loads. Reads are capped per video (120, plus 40 confirmation reads, and 300 s) and cached per reference. A line read on only one frame is kept only if OCR read the same words nearby or a second read 0.25 s later agrees. Lines with no letters are dropped. Check filled captions in Customize: the model can still misread short or partly drawn words.
 
 
 ## Assisted reference-caption motion

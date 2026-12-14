@@ -6,10 +6,10 @@ import json
 import projects
 from references import ReferenceError
 
-LIMITS = {"ocr": 600, "handwriting": 128}
-BYTE_LIMITS = {"ocr": 4 * 1024 * 1024, "handwriting": 128 * 2048}
+LIMITS = {"ocr": 600, "handwriting": 128, "vision": 256}
+BYTE_LIMITS = {"ocr": 4 * 1024 * 1024, "handwriting": 128 * 2048, "vision": 256 * 2048}
 MAX_PAYLOAD = 128 * 1024
-PAYLOAD_LIMITS = {"ocr": MAX_PAYLOAD, "handwriting": 2048}
+PAYLOAD_LIMITS = {"ocr": MAX_PAYLOAD, "handwriting": 2048, "vision": 2048}
 
 
 def identity(source, engine):

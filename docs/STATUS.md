@@ -2,6 +2,69 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Accurate captions with a local vision model (opt-in) — 2026-12-15
+
+`REFRAME_ACCURATE_CAPTIONS=local` adds a local vision model (Ollama, `qwen2.5vl:3b`, loopback
+only, no API key) after the handwriting-model step. It reads only the time main's kept captions
+leave free, with the experiment's prompt (exact caption text or NONE; ignore usernames,
+watermarks and scene text). Guards:
+
+- a line with no letters is dropped;
+- a line read on only one grid frame is kept if OCR or the handwriting model read the same words
+  within 3 s, or if one extra read 0.25 s later has the same words (line breaks ignored) or the
+  same words plus later ones (a word-by-word reveal);
+- a line from a whole-frame read (no discovery line there) is kept only if OCR or the
+  handwriting model agree. Scene text such as a "HAPPY BIRTHDAY" sign stays on screen, so it
+  passes the two-frame check otherwise.
+
+Readings are cached as `caption_readings` kind `vision` (schema 24). Reads are capped at 120
+plus 40 confirmations and 300 s per video. Caption building keeps main's reserve and at least
+90 s after the model stage. Without Ollama or the model, or if the model is slow, a notice is
+added and main's captions are kept.
+
+Fresh reads, real clock, e2e copy. Scores are correct / wrong / missing / extra word-seconds.
+Printed and handwritten are from run 5, before the whole-frame guard; third is from run 6, with
+it.
+
+| Reference | Mode off | Mode on | Read time |
+|---|---|---|---|
+| Printed | 47.10 / 2.43 / 14.80 / 0.43, 14/17, 18/34 boundaries | 52.30 / 2.43 / 9.60 / 1.23, 15/17, 17/34 | 286 → 313 s |
+| Handwritten | 189.54 / 0 / 62.54 / 1.50, 8/22 boundaries | 215.40 / 0.50 / 36.18 / 0, 12/22 | 278 → 322 s |
+| Third | 29.40 / 1.90 / 57.23 / 4.27, 7/45, 4/90 | 32.23 / 2.27 / 54.03 / 4.27, 9/45, 7/90 | 276 → 508 s |
+
+Every line the model added is real caption text. The wrong word-seconds that rose come from
+main's own lines: "66 any o at," (handwritten 26.6 s) and "Think rll/tll take that" (third
+15 s), which main also produces with the mode off. Main itself varies between real-clock runs
+(third mode off: 26.33 and 29.40 correct in one session), so single-run differences are
+approximate.
+
+The whole-frame guard was chosen offline on the experiment's guarded readings: OCR agreement
+keeps handwritten 214.96 / third 52.93 correct, against 207.96 / 49.93 when whole frames are
+not read at all; wrong is the same. In run 6 the model read at about 3 s per crop under memory
+pressure and stopped before its confirmation reads, so third gained less than in run 5 (57.13
+correct before the guard).
+
+Run 7, all three references with the whole-frame guard (218cfad) and 7.6 GB of RAM free.
+The model read at about 6 s per crop on printed and handwritten (3 s on third) and stopped at its
+time limit on all three (about 225 s each, before most confirmation reads), so these gains are
+smaller than in run 5:
+
+| Reference | Mode off | Mode on (run 7) | Model reads, time | Lines the model added |
+|---|---|---|---|---|
+| Printed | 47.10 / 2.43 / 14.80 / 0.43 (+3.64 outside) | 50.50 / 1.70 / 12.13 / 0.43 (+2.23 outside), 15/17, 24/34 | 38, 226 s | "i'm done embarrassing myself" |
+| Handwritten | 189.54 / 0 / 62.54 / 1.50 | 191.07 / 0 / 61.01 / 1.73, 10/11, 12/22 | 39, 224 s | "No, I'm serious, Soph."; "Okay. But I'm never gonna / do any of that, anyway." |
+| Third | 29.40 / 1.90 / 57.23 / 4.27 | 30.13 / 3.27 / 55.13 / 3.94, 9/45, 7/90 | 76, 229 s | "Think i'll take that"; "but who knows" |
+
+Model-added wrong: printed 0, handwritten 0, third 0.13 ("Think i'll take that" stays 0.13 s
+into "to"). Third's other +1.23 wrong is main's own OCR ("ho knows", "b ho knows", "t who
+knows", "Always gonna lave"). Read time rose by about 220–230 s on each reference.
+
+Known limits: short captions such as "no," are rarely read in time; the model can repeat a
+misread on several frames ("but what" for "but who"), which the two-frame check accepts; the
+first read after Ollama starts can take 20 s to 2 minutes; the model needs about 3 GB of free
+memory; reads took 3–8 s each on this machine, so the 300 s model budget often ends
+before every gap is read.
+
 ## Unstable OCR variants of an unchanged caption line — 2026-12-14
 
 OCR can read the same unchanged line differently from frame to frame: "66 any o at,", "do any o!"
