@@ -40,6 +40,7 @@ VISION_READS = 120
 VISION_CONFIRMS = 40
 VISION_SECONDS = 300
 VISION_OFFSET = 8  # a confirmation read about 0.25 s later
+VISION_CUE_SECONDS = 90  # time kept to style (font-fit) the captions the model adds
 VISION_DEFAULT_LINE = match.Rectangle(x=0.1, y=0.72, width=0.8, height=0.06)
 
 
@@ -2923,8 +2924,9 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             vision_notes.append(message)
         else:
             vision_started = time.monotonic()
-            # The model never takes the time main still has for building its captions.
-            reserve = max(0.0, deadline - vision_started)
+            # The model never takes the time main still has for building its captions, nor
+            # the time needed to style the captions it adds.
+            reserve = max(VISION_CUE_SECONDS, deadline - vision_started)
             vision_deadline = min(overall_deadline - 10 - reserve, vision_started + VISION_SECONDS)
             vision_namespace = caption_readings.identity(
                 source_identity, {"model": local_vision.MODEL, "prompts": "v1"}
