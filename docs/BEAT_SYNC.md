@@ -62,6 +62,14 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
      frames or fewer, or by less than half the local beat period (the shorter gap to the
      neighbouring reference beats), and keeps every slot at least 3 frames long. Before
      2026-12-15 the cap was 2 frames, so an offset of 3+ frames moved nothing.
+   - **Editor lag** (`beats.cut_lag`): some editors cut a steady few frames after the beat.
+     Each cut's signed offset to its nearest reference beat is taken, for cuts within half the
+     median beat period of one. Their median is the lag when there are at least 6 such cuts,
+     more than half lie within 1 frame of it, and it is over 1 frame and at most a quarter
+     beat. Then the on-beat test is "within 2 frames of beat + lag", and the target is the
+     output beat nearest cut − lag, plus the cut's own phase. Otherwise the lag is 0 and
+     snapping is exactly as before: a lag under a frame is jitter the 2-frame window already
+     covers, and one over a quarter beat is syncopation.
    - Off-beat cuts, `original`/`mute` audio, and music without clear beats keep the reference's
      cut timing: the fallback.
    - At offset 0 the output beats are the reference beats, so every cut stays exactly where the
@@ -107,7 +115,7 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
 
 | File | Covers |
 |---|---|
-| `tests/test_beats.py` | **Known tempo:** a 120 BPM click track is clear, read at 120 ± 2 BPM, with ≥90% of beats within a frame and no extra beats. **Tempo change:** both halves of 120 → 90 BPM tracked within a frame. **No beat:** irregular hits give no clear beats. **Snapping:** on-beat cuts follow music offset by one frame and keep their every-2nd-beat pattern; they follow a 3-frame (0.10 s) and a 7-frame offset; a 0.05 s offset still moves them one frame; a cut never jumps half a beat or more to a distant music beat; a cut keeps its phase; at offset 0 the reference cuts stay exactly; off-beat cuts stay, at a 1-frame and a 0.10 s offset; no clear beats falls back; snapping follows a tempo change; snapping never leaves a slot under 3 frames, also with a 3-frame move. |
+| `tests/test_beats.py` | **Known tempo:** a 120 BPM click track is clear, read at 120 ± 2 BPM, with ≥90% of beats within a frame and no extra beats. **Tempo change:** both halves of 120 → 90 BPM tracked within a frame. **No beat:** irregular hits give no clear beats. **Snapping:** on-beat cuts follow music offset by one frame and keep their every-2nd-beat pattern; they follow a 3-frame (0.10 s) and a 7-frame offset; a 0.05 s offset still moves them one frame; a cut never jumps half a beat or more to a distant music beat; a cut keeps its phase; at offset 0 the reference cuts stay exactly; off-beat cuts stay, at a 1-frame and a 0.10 s offset; no clear beats falls back; snapping follows a tempo change; snapping never leaves a slot under 3 frames, also with a 3-frame move. **Editor lag:** a steady 2–3-frame lag is found and those cuts snap; scattered offsets, a 1-frame or third-of-a-beat lag and fewer than 6 cuts find none; deliberate off-beat cuts beside a lag stay; a lag never leaves a slot under 3 frames; zero lag gives today's result. |
 | `tests/test_beat_slots.py` | Sequences keep 3- and 5-frame shots and merge a 1–2-frame piece into the previous slot. On-beat cuts move with an offset; at offset 0, with `original`/`mute` audio, or without clear beats, slots keep the reference cuts. A sequence built on superseded pacing is stale. |
 | `tests/test_pacing_analysis.py` | Dark cuts that scdet misses are added by the detector. A click-track reference's rhythm is measured. |
 | `tests/test_generation.py` | Checkpoints from an older pacing algorithm are rebuilt, not reused. |
@@ -250,3 +258,23 @@ because the strength is computed as before. The labels of some unclear reference
 - **fk90 snapping:** the editor cut 75 ms (2.25 frames) after each kick. That is just outside
   the 2-frame on-beat test, so 16 of 20 cuts count as off-beat and keep the reference timing
   at any offset. The 4 cuts that do move keep their phase to the beat.
+
+## Evidence — editor lag, 2026-12-15
+
+Evidence is in `evidence/beats-hard/lag/` in the e2e copy (`run.sh`, `evaluate.py`,
+`evaluate.json`, `report.md`). Before is main 398302e, after is the cut-lag `beats.py`. Error is
+the output cut minus the same musical moment (truth cut − offset), over real cuts.
+
+| | Moved at 0 / 0.05 / 0.10 s | Within ±1 frame | Within ±50 ms | Mean error |
+|---|---|---|---|---|
+| fk90 before | 0 / 4 / 4 | 20 / 4 / 4 of 20 | 20 / 15 / 4 | 8.3 / 51.7 / 88.3 ms |
+| fk90 after | 0 / 11 / 11 | 20 / 10 / 11 of 20 | 20 / 16 / 11 | 8.3 / 40.0 / 53.3 ms |
+| fk before = after | 0 / 34 / 34 | 30 / 28 / 29 of 32 | 30 / 30 / 29 | 7.3 / 27.1 / 16.7 ms |
+
+- **fk90:** the lag found against the app beats is +2.3 frames (truth: 75 ms). All 11 cuts
+  inside the app beat span now snap; the 9 later cuts have no app beats (beats stop at 9.9 s).
+- **fk:** its median offset is +0.5 frames, under 1 frame, so no lag: slots are identical.
+- **No over-snapping:** no off-grid cut moved, no move reached half a beat, and the shortest
+  slot is 7 frames (fk90) and 4 (fk).
+- **No clear beat:** handwritten, printed and the third reference have identical slots before
+  and after at every offset, with 0 cuts moved.
