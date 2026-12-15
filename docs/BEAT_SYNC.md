@@ -37,7 +37,11 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
 2. **The reference's rhythm is measured** (`beats.py`, NumPy only, no new dependency).
    - The pacing operation decodes the reference audio (mono, 22,050 Hz, bounded) and computes:
      - a spectral-flux onset envelope;
-     - a tempo per 8 s window;
+     - a tempo per 8 s window (autocorrelation with a prior around 120 BPM). Since pacing
+       `scdet-cut-detector-v4`, the pick's 3:4, 4:3, 2:3 and 3:2 relatives are rechecked with
+       the autocorrelation of the onsets below 150 Hz (the kick) added, and the best one is
+       kept. Octaves are not rechecked, and the window's strength stays that of the full-band
+       pick;
      - dynamic-programming beats that follow the local tempo.
    - A window's beats are **clear** when its autocorrelation strength reaches the threshold
      calibrated by the synthetic tests. Only clear beats are kept.
@@ -203,7 +207,46 @@ Output cuts that are real cuts (32), against the beats the output plays:
 - **Unchanged:** at offsets 0 and 0.05 s, the cuts are identical to the 2-frame cap's.
 - **Remaining misses:** the first cut at 4.53 s has no app beat nearby, so it is not moved.
   Whole frames limit a 1.5-frame offset to ±17 ms.
-- **Tempo label:** a 90 BPM reference (`@fk.edits_`, video 7713221569115360513) is reported as
-  103.36 BPM. Three of four windows read 120 (4:3), and `tempo_bpm` is the median of the clear
-  windows. Its beats follow the wrong grid for the first 4 s and stop at 9.9 s. Snapping there
-  is unverified.
+- **Tempo label:** a 90 BPM reference (`@fk.edits_`, video 7713221569115360513) was reported as
+  103.36 BPM. Fixed in pacing v4; see below.
+
+## Evidence — tempo ratio check, 2026-12-15
+
+Evidence is in `evidence/beats-hard/tempo/` and `evidence/beats-hard/fk90/` in the e2e copy.
+
+**Cause:**
+- fk90's hats and melody repeat every 3 sixteenths (0.5 s, 120 BPM). Its kick marks every 4
+  (0.667 s, the 90 BPM beat).
+- On the full-band envelope, three of four windows scored 120 higher (0.51 against 0.38) and
+  picked it. `tempo_bpm`, the median of the two clear windows (120.2 and 90.7), was 103.36.
+- Below 150 Hz the track repeats at 0.667 s (0.41) and not at 0.5 s (−0.02).
+- Weighting the kick across all tempi was rejected: it also halved or mixed the tempo of three
+  other clear-beat references, because kicks often fall on every other beat.
+
+**Truth for fk90:** 20 cuts from frame-difference peaks, all on a 20-frame (90 BPM) grid. The
+kick sits 75 ms before that grid, so the 25 truth beats are on the kick.
+
+**Corpus:** 36 references were analyzed before and after (29 from the beat hunt, 7 e2e
+references). fk90 is the only clear-beat result that changes. No reference changes clarity,
+because the strength is computed as before. The labels of some unclear references change
+(printed 123.0 → 124.5); they have no beats, so nothing is snapped.
+
+**E2E** (pacing re-analyzed as v4):
+
+| | fk before | fk after | fk90 before | fk90 after |
+|---|---|---|---|---|
+| Tempo label | 123.05 | 123.05 | 103.36 | **90.67** |
+| App beats / within ±1 frame of truth | 62 / 61 of 64 | identical | 18 / 10 of 25 | 16 / 11 of 25 |
+| App beats more than a frame off truth | 1 | 1 | 8 (a 0.5 s grid for 4 s) | 5 (one at 0 s, four +34–48 ms) |
+| Cuts moved at 0.05 / 0.10 s | 34 / 34 | identical | 3 / 3 | 4 / 4 |
+
+- **fk:** beats, slots and snapping are identical to before.
+- **fk90 beats:** every beat is now on the 0.667 s grid. Two limits remain:
+  - **Precision:** the tempo search works in whole envelope frames, so it reads 90.67, not
+    90.0. The beats drift about 5 ms per beat between kicks, from +48 ms in the weak-kick
+    intro to −32 ms.
+  - **Coverage:** windows after 8 s have strength 0.46–0.47, under the 0.5 threshold, so
+    beats stop at 9.9 s.
+- **fk90 snapping:** the editor cut 75 ms (2.25 frames) after each kick. That is just outside
+  the 2-frame on-beat test, so 16 of 20 cuts count as off-beat and keep the reference timing
+  at any offset. The 4 cuts that do move keep their phase to the beat.
