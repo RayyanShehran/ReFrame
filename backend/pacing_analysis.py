@@ -21,7 +21,8 @@ from references import ReferenceError
 logger = logging.getLogger(__name__)
 # Schema 2: scdet plus the camera-motion cut detector, and the reference's rhythm.
 # v3: the detector caps gradients, so burned-in caption text no longer drives its cuts.
-ALGORITHM = "scdet-cut-detector-v3"
+# v4: the kick picks between 4:3-related tempi in the rhythm; cuts are unchanged.
+ALGORITHM = "scdet-cut-detector-v4"
 SAME_CUT_FRAMES = 2  # A detected cut this close to an scdet cut is that cut.
 AUDIO_SECONDS = 30
 AUDIO_LIMIT = 16 * 1024 * 1024  # Mono float32 at 22,050 Hz: 120 s is about 10.6 MB.
@@ -61,7 +62,7 @@ class OtherCategories(color.Schema):
 
 class Blueprint(color.Schema):
     schema_version: Literal[2] = 2
-    algorithm_version: Literal["scdet-cut-detector-v3"] = ALGORITHM
+    algorithm_version: Literal["scdet-cut-detector-v4"] = ALGORITHM
     analyzed_at: str
     source: color.Source
     tool_versions: dict[str, str]
