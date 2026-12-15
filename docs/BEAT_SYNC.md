@@ -55,7 +55,9 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
    and `mix` audio: output time t plays reference audio at t + offset. For each reference cut:
    - If the cut is within 2 frames of a clear reference beat (an on-beat cut, phase φ = cut −
      beat), it moves to the nearest clear output beat plus φ, but only when that moves it by 2
-     frames or fewer and keeps every slot at least 3 frames long.
+     frames or fewer, or by less than half the local beat period (the shorter gap to the
+     neighbouring reference beats), and keeps every slot at least 3 frames long. Before
+     2026-12-15 the cap was 2 frames, so an offset of 3+ frames moved nothing.
    - Off-beat cuts, `original`/`mute` audio, and music without clear beats keep the reference's
      cut timing: the fallback.
    - At offset 0 the output beats are the reference beats, so every cut stays exactly where the
@@ -101,7 +103,7 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
 
 | File | Covers |
 |---|---|
-| `tests/test_beats.py` | **Known tempo:** a 120 BPM click track is clear, read at 120 ± 2 BPM, with ≥90% of beats within a frame and no extra beats. **Tempo change:** both halves of 120 → 90 BPM tracked within a frame. **No beat:** irregular hits give no clear beats. **Snapping:** on-beat cuts follow music offset by one frame and keep their every-2nd-beat pattern; a cut keeps its phase; at offset 0 the reference cuts stay exactly; off-beat cuts stay; no clear beats falls back; snapping follows a tempo change; snapping never leaves a slot under 3 frames. |
+| `tests/test_beats.py` | **Known tempo:** a 120 BPM click track is clear, read at 120 ± 2 BPM, with ≥90% of beats within a frame and no extra beats. **Tempo change:** both halves of 120 → 90 BPM tracked within a frame. **No beat:** irregular hits give no clear beats. **Snapping:** on-beat cuts follow music offset by one frame and keep their every-2nd-beat pattern; they follow a 3-frame (0.10 s) and a 7-frame offset; a 0.05 s offset still moves them one frame; a cut never jumps half a beat or more to a distant music beat; a cut keeps its phase; at offset 0 the reference cuts stay exactly; off-beat cuts stay, at a 1-frame and a 0.10 s offset; no clear beats falls back; snapping follows a tempo change; snapping never leaves a slot under 3 frames, also with a 3-frame move. |
 | `tests/test_beat_slots.py` | Sequences keep 3- and 5-frame shots and merge a 1–2-frame piece into the previous slot. On-beat cuts move with an offset; at offset 0, with `original`/`mute` audio, or without clear beats, slots keep the reference cuts. A sequence built on superseded pacing is stale. |
 | `tests/test_pacing_analysis.py` | Dark cuts that scdet misses are added by the detector. A click-track reference's rhythm is measured. |
 | `tests/test_generation.py` | Checkpoints from an older pacing algorithm are rebuilt, not reused. |
@@ -163,8 +165,8 @@ in the UI, and the detected captions were then accepted:
 
 **Limits:**
 
-- **Snapping untested on real music:** neither reference has a clear beat, so snapping is
-  verified only on synthetic audio. On these references it changes nothing.
+- **Snapping on real music:** neither reference here has a clear beat, so on them snapping
+  changes nothing. It was tested on real music on 2026-12-15; see below.
 - **Clarity threshold:** 0.5 separates synthetic clicks from these references, but real music
   with a steady beat between 0.36 and 0.5 would also fall back.
 - **When snapping runs:** it applies only when slots are generated. Changing the audio offset
@@ -174,3 +176,34 @@ in the UI, and the detected captions were then accepted:
   on them without a footage shortage, but very short slots give the matcher little to compare.
 - **First run after upgrading:** existing projects re-analyze pacing and rebuild slots, which
   discards saved slot assignments.
+
+## Evidence — real music, 2026-12-15
+
+Reference: a phonk car edit (`@fk.edits_`, video 7223406514659396870, 36 s, 720×720), cut on
+the beat. Evidence is in `evidence/beats-hard/` in the e2e copy (`truth.json`, `report.md`).
+
+- **Truth, frame-stepped:** 36 cuts, all within 39 ms of a beat. There are two songs: 120.6 BPM,
+  then 126.2 BPM from 20.47 s. Beat grids were fitted to the cuts and checked against an
+  independent onset envelope. No cut is deliberately off the beat.
+- **Rhythm:** clear (strength 0.84). All 61 truth beats in its span are within 1 frame (mean
+  15 ms), and the beats follow the tempo change. The first 1.5 s of music has no beats.
+- **Cuts:** 30/36 detected and 13 false (title card, flash fades, beat pulses).
+
+Output cuts that are real cuts (32), against the beats the output plays:
+
+| Audio offset | Cuts moved | Within ±1 frame | Within ±50 ms | Mean error |
+|---|---|---|---|---|
+| 0 | 0 | 27 | 30 | 18.6 ms |
+| 0.05 s | 34 (1–2 frames) | 25 (4 without snapping) | 30 (14 without) | 28.9 ms |
+| 0.10 s, 2-frame cap | 0 | 0 | 0 | 108 ms |
+| 0.10 s, half-beat cap | 34 (3 frames) | 26 | 29 | 27.5 ms |
+
+- **No over-snapping:** all 9 off-beat cuts stayed at every offset, including a half-beat
+  accent. The shortest slot is 4 frames.
+- **Unchanged:** at offsets 0 and 0.05 s, the cuts are identical to the 2-frame cap's.
+- **Remaining misses:** the first cut at 4.53 s has no app beat nearby, so it is not moved.
+  Whole frames limit a 1.5-frame offset to ±17 ms.
+- **Tempo label:** a 90 BPM reference (`@fk.edits_`, video 7713221569115360513) is reported as
+  103.36 BPM. Three of four windows read 120 (4:3), and `tempo_bpm` is the median of the clear
+  windows. Its beats follow the wrong grid for the first 4 s and stop at 9.9 s. Snapping there
+  is unverified.

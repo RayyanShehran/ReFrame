@@ -130,7 +130,8 @@ def snap(cuts, reference_beats, output_beats, total_frames):
 
     `cuts` are slot boundaries in 30 fps frames on the reference timeline. A cut within 2 frames
     of a reference beat moves to the nearest output beat plus the same phase, when that moves
-    it by at most 2 frames and keeps every slot at least 3 frames long. Returns (cuts, moved).
+    it by 2 frames or less than half the local beat period, and keeps every slot at least 3
+    frames long. Returns (cuts, moved).
     """
     result, moved = list(cuts), 0
     if not reference_beats or not output_beats:
@@ -142,7 +143,10 @@ def snap(cuts, reference_beats, output_beats, total_frames):
         if abs(t - beat) > tolerance:
             continue  # Off-beat in the reference: keep it off-beat.
         frame = math.floor((nearest(output_beats, t) + t - beat) * 30 + 0.5)
-        if frame == cut or abs(frame - cut) > TOLERANCE_FRAMES:
+        # Up to half a beat any offset lands on its own beat; further would mean a missing one.
+        gaps = [b - a for a, b in zip(reference_beats, reference_beats[1:]) if beat in (a, b)]
+        half = min(gaps) * 15 if gaps else 0
+        if frame == cut or (abs(frame - cut) > TOLERANCE_FRAMES and abs(frame - cut) >= half):
             continue
         before = result[index - 1] if index else 0
         after = cuts[index + 1] if index + 1 < len(cuts) else total_frames
