@@ -45,6 +45,58 @@ def test_a_tempo_change_is_followed():
     assert near(rhythm.beats, second) >= 0.85
 
 
+def kick_and_hats(kicks, hats, duration, seed=0):
+    """A 55 Hz kick at `kicks` and high, bright hats at `hats` over a quiet noise floor."""
+    rng = np.random.default_rng(seed)
+    y = 0.01 * rng.standard_normal(int(duration * beats.SR))
+    t = np.arange(int(0.15 * beats.SR)) / beats.SR
+    kick = 0.9 * np.sin(2 * np.pi * 55 * t) * np.exp(-t / 0.05)
+    n = int(0.03 * beats.SR)
+    hat = 1.5 * np.diff(rng.standard_normal(n + 1)) * np.exp(-np.arange(n) / (0.005 * beats.SR))
+    for times, burst in ((kicks, kick), (hats, hat)):
+        for s in times:
+            i = int(s * beats.SR)
+            y[i : i + len(burst)] += burst[: len(y) - i]
+    return y.astype(np.float32)
+
+
+def test_a_kick_every_beat_wins_over_hats_every_three_subdivisions():
+    # 90 BPM: the kick marks every 0.667 s beat, the hats repeat every 3 sixteenths (0.5 s).
+    # The hats alone read as 120 BPM, a 4:3 misread.
+    kicks = np.arange(0.2, 16, 60 / 90)
+    rhythm = beats.analyze(np, kick_and_hats(kicks, np.arange(0.2, 16, 0.5), 16.5))
+    assert rhythm.clear
+    assert rhythm.tempo_bpm == pytest.approx(90, abs=2)
+    assert near(rhythm.beats, kicks) >= 0.9
+    assert near(kicks, rhythm.beats) >= 0.9
+
+
+def test_the_reverse_ratio_also_follows_the_kick():
+    kicks = np.arange(0.2, 16, 0.5)  # 120 BPM kick under hats every 0.667 s.
+    rhythm = beats.analyze(np, kick_and_hats(kicks, np.arange(0.2, 16, 60 / 90), 16.5))
+    assert rhythm.clear
+    assert rhythm.tempo_bpm == pytest.approx(120, abs=2)
+    assert near(rhythm.beats, kicks) >= 0.9
+
+
+def test_a_kick_on_every_other_beat_keeps_the_beat_tempo():
+    hats = np.arange(0.2, 16, 0.5)  # 120 BPM hats; the kick on every other beat is not halved.
+    rhythm = beats.analyze(np, kick_and_hats(np.arange(0.2, 16, 1.0), hats, 16.5))
+    assert rhythm.tempo_bpm == pytest.approx(120, abs=2)
+    assert near(rhythm.beats, hats) >= 0.9
+
+
+def test_the_kick_never_changes_clarity():
+    y = kick_and_hats(np.arange(0.2, 16, 60 / 90), np.arange(0.2, 16, 0.5), 16.5)
+    envelope, low = beats.onset_envelope(np, y, low=True)
+    window = slice(0, int(beats.RATE * beats.WINDOW_SECONDS))
+    alone = beats.window_tempo(np, envelope[window])
+    with_kick = beats.window_tempo(np, envelope[window], low[window])
+    assert with_kick[1] == alone[1]  # Same strength: the kick only picks among related tempi.
+    assert 60 * beats.RATE / alone[0] == pytest.approx(120, abs=2)
+    assert 60 * beats.RATE / with_kick[0] == pytest.approx(90, abs=2)
+
+
 def test_audio_without_a_beat_has_no_clear_beats():
     rng = np.random.default_rng(3)
     random_hits = np.sort(rng.uniform(0.2, 12, 24))  # Irregular sound events, no pulse.
