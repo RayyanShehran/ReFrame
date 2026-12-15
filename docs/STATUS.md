@@ -2,6 +2,25 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Snapping cuts that trail the beat — 2026-12-15
+
+Some editors cut a steady few frames after the beat. fk90 cuts 75 ms after each kick, so most
+cuts failed the 2-frame on-beat test and never snapped. Snapping now estimates one lag per
+reference: the median cut-to-beat offset, used only when at least 6 cuts sit near beats, more
+than half lie within 1 frame of it, and it is over 1 frame and at most a quarter beat. Cuts
+within 2 frames of beat + lag then snap with their own phase. Otherwise nothing changes. Pacing
+is unchanged (snapping runs when slots are generated).
+
+| | Before | After |
+|---|---|---|
+| fk90 cuts moved at 0.05 / 0.10 s | 4 / 4 | 11 / 11 |
+| fk90 within ±1 frame at 0.10 s (of 20) | 4 | 11 |
+| fk90 mean error at 0.05 / 0.10 s | 51.7 / 88.3 ms | 40.0 / 53.3 ms |
+| fk.edits_ and three no-clear-beat references | — | identical slots |
+
+No over-snapping. fk90's 9 cuts after 9.9 s still have no beats. Details are in
+[BEAT_SYNC.md](BEAT_SYNC.md).
+
 ## Tempo ratio check (pacing v4) — 2026-12-15
 
 A 90 BPM phonk reference read as 103.36 BPM, with beats on a 0.5 s grid for its first 4 s.
