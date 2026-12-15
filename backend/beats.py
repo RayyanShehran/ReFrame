@@ -1,8 +1,10 @@
 """Reference music rhythm (NumPy only) and snapping slot cuts to the output's music.
 
-Onsets: log-band spectral flux. Tempo: autocorrelation per 8 s window with a log-normal prior
-around 120 BPM. Beats: Ellis (2007) dynamic programming with the local tempo. Only beats in
-windows with a clear periodic pulse are kept; see docs/BEAT_SYNC.md.
+Onsets: log-band spectral flux, and the same below 150 Hz (the kick). Tempo: autocorrelation per
+8 s window with a log-normal prior around 120 BPM; the pick's 3:4, 4:3, 2:3 and 3:2 relatives
+are rechecked with the kick's autocorrelation added. Beats: Ellis (2007) dynamic programming with
+the local tempo. Only beats in windows with a clear periodic pulse are kept; see
+docs/BEAT_SYNC.md.
 """
 
 import math
@@ -23,6 +25,8 @@ TIGHTNESS = 100
 TOLERANCE_FRAMES = 2
 MIN_SLOT_FRAMES = 3
 MAX_BEATS = 1000
+LOW_HZ = 150
+RATIOS = (4 / 3, 3 / 4, 3 / 2, 2 / 3)
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 
 
@@ -33,8 +37,10 @@ class Rhythm(color.Schema):
     beats: list[Seconds] = Field(default_factory=list, max_length=MAX_BEATS)
 
 
-def onset_envelope(np, samples):
-    """Positive log-band spectral flux per hop, centred frames, normalized to unit std."""
+def onset_envelope(np, samples, low=False):
+    """Positive log-band spectral flux per hop, centred frames, normalized to unit std.
+
+    With `low`, returns (all bands, bands below LOW_HZ)."""
     y = np.concatenate([np.zeros(NFFT // 2), np.asarray(samples, np.float32), np.zeros(NFFT // 2)])
     count = 1 + (len(y) - NFFT) // HOP
     if count < 2:
@@ -46,30 +52,56 @@ def onset_envelope(np, samples):
     bands = np.stack(
         [spectrum[:, (freqs >= lo) & (freqs < hi)].sum(1) for lo, hi in zip(edges, edges[1:])], 1
     )
-    flux = np.concatenate([[0.0], np.maximum(0, np.diff(np.log1p(100 * bands), axis=0)).mean(1)])
+    rise = np.maximum(0, np.diff(np.log1p(100 * bands), axis=0))
     k = max(1, int(RATE * 0.5))
-    envelope = np.maximum(0, flux - np.convolve(flux, np.ones(k) / k, mode="same"))
-    return envelope / (envelope.std() + 1e-9)
+    out = []
+    for part in (rise, rise[:, edges[1:] <= LOW_HZ]):
+        flux = np.concatenate([[0.0], part.mean(1)])
+        envelope = np.maximum(0, flux - np.convolve(flux, np.ones(k) / k, mode="same"))
+        out.append(envelope / (envelope.std() + 1e-9))
+    return tuple(out) if low else out[0]
 
 
-def window_tempo(np, envelope):
-    """(period in envelope frames, normalized autocorrelation at that period)."""
+def autocorrelation(np, envelope, lags):
     e = envelope - envelope.mean()
     energy = float(np.dot(e, e))
+    if energy <= 0:
+        return np.zeros(len(lags))
+    return np.array([np.dot(e[:-lag], e[lag:]) for lag in lags]) / energy
+
+
+def window_tempo(np, envelope, low=None):
+    """(period in envelope frames, normalized autocorrelation of the strongest pulse).
+
+    The strength, which decides clarity, always comes from `envelope` alone."""
     lags = np.arange(int(RATE * 60 / HIGH_BPM), int(RATE * 60 / LOW_BPM) + 1)
-    lags = lags[lags < len(e) // 2]
-    if not len(lags) or energy <= 0:
+    lags = lags[lags < len(envelope) // 2]
+    if not len(lags) or float(np.ptp(envelope)) <= 0:
         return RATE * 0.5, 0.0
-    ac = np.array([np.dot(e[:-lag], e[lag:]) for lag in lags]) / energy
+    ac = autocorrelation(np, envelope, lags)
     bpm = 60 * RATE / lags
     prior = np.exp(-0.5 * np.log2(bpm / 120) ** 2)
     best = int(np.argmax(ac * prior))
-    return float(lags[best]), float(ac[best])
+    if low is None:
+        return float(lags[best]), float(ac[best])
+    # Hats and melody can repeat every 3 subdivisions while the kick marks every 4 (or the
+    # reverse): try the 3:4, 4:3, 2:3 and 3:2 relatives of the pick, scored with the low band.
+    # Octaves are left alone, because kicks often land on every other beat.
+    score = (ac + autocorrelation(np, low, lags)) * prior
+    choice = best
+    for ratio in RATIOS:
+        centre = int(round(lags[best] * ratio)) - int(lags[0])
+        near = [i for i in range(centre - 1, centre + 2) if 0 <= i < len(lags)]
+        if near:
+            i = max(near, key=lambda i: score[i])
+            if score[i] > score[choice]:
+                choice = i
+    return float(lags[choice]), float(ac[best])
 
 
 def analyze(np, samples):
     """Rhythm of a mono SR signal: local tempo, clarity, and the clear beats in seconds."""
-    envelope = onset_envelope(np, samples)
+    envelope, low = onset_envelope(np, samples, low=True)
     n = len(envelope)
     if n < RATE * 2:
         return Rhythm(tempo_bpm=0, strength=0, clear=False)
@@ -77,7 +109,7 @@ def analyze(np, samples):
     starts = list(range(0, max(1, n - size + 1), hop))
     if starts[-1] + size < n:
         starts.append(max(0, n - size))
-    windows = [(s, *window_tempo(np, envelope[s : s + size])) for s in starts]
+    windows = [(s, *window_tempo(np, envelope[s : s + size], low[s : s + size])) for s in starts]
     centres = np.array([s + min(size, n - s) / 2 for s, _, _ in windows])
     frame = np.arange(n)
     period = np.interp(frame, centres, [p for _, p, _ in windows])

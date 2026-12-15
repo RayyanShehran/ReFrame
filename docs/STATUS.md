@@ -2,6 +2,25 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Tempo ratio check (pacing v4) — 2026-12-15
+
+A 90 BPM phonk reference read as 103.36 BPM, with beats on a 0.5 s grid for its first 4 s.
+Its hats repeat every 3 sixteenths, so three of four 8 s windows picked 120 BPM (4:3). Each
+window's pick is now rechecked against its 3:4, 4:3, 2:3 and 3:2 relatives with the kick
+(onsets below 150 Hz) added. Octaves and clarity are unchanged. Pacing is now
+`scdet-cut-detector-v4`, so existing projects re-analyze once and rebuild their slots.
+
+| | Before | After |
+|---|---|---|
+| fk90 tempo label | 103.36 | 90.67 |
+| fk90 beats within ±1 frame of truth | 10 of 25 (8 off the grid) | 11 of 25 (all on the grid) |
+| fk.edits_ (120.6 → 126.2 BPM) | 123.05, 61 of 64 | identical |
+| Clear-beat references changed, of 36 | — | fk90 only |
+
+Open: fk90's beats stop at 9.9 s (strength 0.46 under the 0.5 threshold) and drift up to
+48 ms (whole-frame tempo search). Its cuts sit 75 ms after the kick, so 16 of 20 count as
+off-beat and are not snapped. Details are in [BEAT_SYNC.md](BEAT_SYNC.md).
+
 ## Beat snapping up to half a beat — 2026-12-15
 
 On-beat cuts now move to the output's music by up to 2 frames or less than half the local beat

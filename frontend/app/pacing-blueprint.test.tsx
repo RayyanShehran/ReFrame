@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PacingBlueprint } from "./pacing-blueprint";
 
 const blueprint = {
-  schema_version: 2, algorithm_version: "scdet-cut-detector-v3", analyzed_at: "today",
+  schema_version: 2, algorithm_version: "scdet-cut-detector-v4", analyzed_at: "today",
   source: { media_sha256: "a".repeat(64) }, tool_versions: { ffmpeg: "9.0.2" },
   duration_seconds: 7, processing_width: 64, processing_height: 64, threshold: 10,
   successful_frames: 84, candidate_cut_timestamps: [1, 3], estimated_cut_count: 2,
