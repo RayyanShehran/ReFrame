@@ -13,9 +13,15 @@ export async function clipRequest(projectId: string, suffix: string, body?: unkn
     ...(body instanceof FormData ? { body } : body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data?.error?.message || "Project request failed.");
+  if (!response.ok) throw Object.assign(new Error(songErrors[data?.error?.code] || data?.error?.message || "Project request failed."), { code: data?.error?.code });
   return data;
 }
+const songErrors: Record<string, string> = {
+  song_beats_unclear: "No clear beat was found in this song, so it cannot set the cuts. Try a song with a steady beat.",
+  song_project: "This is a song project: it has no reference video, so this step does not apply.",
+  rhythm_required: "Find the song’s beats first, in the Song section.",
+  song_required: "Choose a song first, in the Song section.",
+};
 export function readLibrary(data: unknown): Library {
   const value = data as Library;
   if (!value || !Array.isArray(value.clips) || value.clips.length > 10 || !Number.isSafeInteger(value.total_bytes) || value.total_bytes < 0) throw new Error("Invalid footage library response.");
