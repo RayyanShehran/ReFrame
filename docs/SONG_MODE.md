@@ -46,3 +46,10 @@ and reference pacing. Their reads return empty states. Starting reference retrie
 - A long beatless intro makes a long first slot, which needs a clip at least that long.
 - Clip choice is round-robin, not matched to the music.
 - Beat finding needs the optional visual extra (NumPy).
+
+## Evidence
+
+fk90's audio (16.7 s, 90.67 BPM) with 7 clips: 13 slots on every 2nd beat. All 12 cuts are within
+1 frame of a detected beat, 9 of 12 within 1 frame of a true kick, and all 12 are in the rendered
+MP4 at the planned frame. The beats in the output's audio match the song's, so the song plays
+from 0 s.
