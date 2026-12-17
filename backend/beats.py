@@ -3,8 +3,8 @@
 Onsets: log-band spectral flux, and the same below 150 Hz (the kick). Tempo: autocorrelation per
 8 s window with a log-normal prior around 120 BPM; the pick's 3:4, 4:3, 2:3 and 3:2 relatives
 are rechecked with the kick's autocorrelation added. Beats: Ellis (2007) dynamic programming with
-the local tempo. Only beats in windows with a clear periodic pulse are kept; see
-docs/BEAT_SYNC.md.
+the local tempo. Only beats in windows with a clear periodic pulse are kept, plus weaker
+neighbours of those where the tempo holds and the beats still meet onsets; see docs/BEAT_SYNC.md.
 """
 
 import math
@@ -21,6 +21,9 @@ RATE = SR / HOP  # Onset-envelope frames per second (about 86).
 WINDOW_SECONDS, WINDOW_HOP_SECONDS = 8.0, 4.0
 LOW_BPM, HIGH_BPM = 60, 200
 CLEAR = 0.5  # Normalized autocorrelation: click tracks reach 0.9, the references 0.09-0.36.
+CONTINUE = 0.4  # A weaker window next to a clear one keeps its beats if the tempo holds.
+TEMPO_HOLD = 0.04  # Relative period change between neighbouring windows that still "holds".
+ALIGN = 0.5  # A continued window's beats must meet onsets this well, relative to clear ones.
 TIGHTNESS = 100
 TOLERANCE_FRAMES = 2
 MIN_SLOT_FRAMES = 3
@@ -100,6 +103,24 @@ def window_tempo(np, envelope, low=None):
     return float(lags[choice]), float(ac[best])
 
 
+def clear_windows(windows, aligned):
+    """Which (start, period, strength) windows keep beats: those at CLEAR, and, once the song has
+    one, aligned neighbours at CONTINUE or more whose tempo is within TEMPO_HOLD of a kept one."""
+    keep = [s >= CLEAR for _, _, s in windows]
+    grown = any(keep)
+    while grown:
+        grown = False
+        for i, (_, period, strength) in enumerate(windows):
+            if keep[i] or strength < CONTINUE or not aligned[i]:
+                continue
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(windows) and keep[j]:
+                    if abs(period / windows[j][1] - 1) <= TEMPO_HOLD:
+                        keep[i] = grown = True
+                        break
+    return keep
+
+
 def analyze(np, samples):
     """Rhythm of a mono SR signal: local tempo, clarity, and the clear beats in seconds."""
     envelope, low = onset_envelope(np, samples, low=True)
@@ -115,7 +136,6 @@ def analyze(np, samples):
     frame = np.arange(n)
     period = np.interp(frame, centres, [p for _, p, _ in windows])
     nearest = np.abs(frame[:, None] - centres[None, :]).argmin(1)
-    clear = np.array([windows[i][2] >= CLEAR for i in nearest])
     # Dynamic programming: each beat is preceded by one about a local period earlier.
     score = envelope.astype(float).copy()
     back = np.full(n, -1)
@@ -135,6 +155,18 @@ def analyze(np, samples):
     while i >= 0:
         found.append(i)
         i = back[i]
+    # Phase check: beats on onset peaks (+-2 frames) as well as in the song's clear windows.
+    peak = np.lib.stride_tricks.sliding_window_view(np.pad(envelope, 2), 5).max(1)
+    tracked = np.array(found)
+
+    def alignment(chosen):
+        beats_in = tracked[np.isin(nearest[tracked], chosen)]
+        region = peak[np.isin(nearest, chosen)]
+        return float(peak[beats_in].mean() / region.mean()) if len(beats_in) else 0.0
+
+    base = alignment([i for i, (_, _, s) in enumerate(windows) if s >= CLEAR])
+    aligned = [alignment([i]) >= ALIGN * base for i in range(len(windows))]
+    clear = np.array(clear_windows(windows, aligned))[nearest]
     # The tracker keeps its grid going through silence; beats belong where the music plays.
     strong = np.nonzero(envelope >= 2)[0]
     first, last = (strong[0], strong[-1]) if len(strong) else (n, -1)
