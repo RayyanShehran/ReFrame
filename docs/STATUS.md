@@ -12,6 +12,10 @@ with the footage's own colors. One-click Generate is hidden for song projects. N
 and reference-only steps on a song project, are explained in plain words. Reference projects
 are validated and shown exactly as before.
 
+A browser click-through (fk90 song, 7 clips) found 91 BPM and 26 beats, made 13 slots on every
+2nd beat and rendered a 16.7 s MP4 with the song as audio. It also found two bugs, now fixed and
+tested: Export blocked song renders on color matching, and every song render showed as outdated.
+
 ## Song projects, backend (Song mode PR1) — 2026-12-17
 
 A project can now start from an uploaded song instead of a TikTok link. Schema 25 adds
