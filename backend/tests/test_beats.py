@@ -189,6 +189,62 @@ def test_a_wider_move_never_makes_a_slot_shorter_than_three_frames():
     assert beats.snap(cuts, reference_beats, music, total_frames=300) == ([26, 30, 57], 1)
 
 
+def quiet_stretch(noise):
+    """120 BPM clicks over 24 s with background noise; from 8 to 16 s the music drops to 30%
+    under extra noise, so the 8-16 s window's pulse weakens."""
+    truth = np.arange(0.5, 24, 0.5)
+    rng = np.random.default_rng(2)
+    y = clicks(truth, 24.5, seed=1) + 0.03 * rng.standard_normal(int(24.5 * beats.SR))
+    a, b = 8 * beats.SR, 16 * beats.SR
+    y[a:b] = 0.3 * y[a:b] + noise * rng.standard_normal(b - a)
+    return truth, y.astype(np.float32)
+
+
+def window_strengths(y):
+    envelope, low = beats.onset_envelope(np, y, low=True)
+    size, hop = int(beats.RATE * 8), int(beats.RATE * 4)
+    return [
+        beats.window_tempo(np, envelope[s : s + size], low[s : s + size])[1]
+        for s in range(0, len(envelope) - size + 1, hop)
+    ]
+
+
+def test_beats_continue_through_a_quieter_stretch_while_the_tempo_holds():
+    truth, y = quiet_stretch(0.09)
+    assert beats.CONTINUE <= window_strengths(y)[2] < beats.CLEAR  # The dip alone is unclear.
+    rhythm = beats.analyze(np, y)
+    dip = truth[(truth > 8) & (truth < 16)]
+    assert near(rhythm.beats, dip) == 1  # Every beat in the dip is kept, on its click...
+    assert near(truth, rhythm.beats) >= 0.95  # ...and no beats between them.
+
+
+def test_a_dip_below_the_continuation_floor_still_loses_its_beats():
+    truth, y = quiet_stretch(0.12)
+    assert window_strengths(y)[2] < beats.CONTINUE
+    rhythm = beats.analyze(np, y)
+    assert near(rhythm.beats, truth[(truth > 10) & (truth < 14)]) == 0
+
+
+def test_continuation_needs_a_clear_neighbour_a_steady_tempo_and_onsets():
+    aligned = [True] * 4
+    weak = [(0, 43.0, 0.45)] * 4
+    assert beats.clear_windows(weak, aligned) == [False] * 4  # No beat anywhere: none found.
+    chain = [(0, 43.0, 0.6), (0, 43.0, 0.45), (0, 43.5, 0.42), (0, 43.0, 0.3)]
+    assert beats.clear_windows(chain, aligned) == [True, True, True, False]
+    faster = [(0, 43.0, 0.6), (0, 40.0, 0.45), (0, 43.0, 0.6), (0, 43.0, 0.45)]
+    assert beats.clear_windows(faster, aligned) == [True, False, True, True]
+    off_onsets = [True, False, True, True]
+    assert beats.clear_windows(chain, off_onsets) == [True, False, False, False]
+
+
+def test_no_beat_references_with_moderate_pulses_still_find_no_beats():
+    rng = np.random.default_rng(5)
+    for seed in range(3):
+        hits = np.sort(rng.uniform(0.2, 20, 50))
+        rhythm = beats.analyze(np, clicks(hits, 20.5, seed=seed))
+        assert not rhythm.clear and rhythm.beats == []
+
+
 BEATS_120 = [0.5 * k for k in range(1, 20)]
 
 
