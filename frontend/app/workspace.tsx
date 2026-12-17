@@ -12,7 +12,9 @@ import { Details } from "./ui";
 
 type Project = {
   id: string; name: string; created_at: string; updated_at: string;
-  reference: { canonical_url: string; title: string | null; author_name: string | null };
+  // Song projects have no reference; every other project keeps its reference snapshot.
+  kind: "reference" | "song";
+  reference: { canonical_url: string; title: string | null; author_name: string | null } | null;
   reference_inspected_at: string; status: "active" | "deleting";
   clip_status: "empty" | "staging" | "validated" | "ready" | "unavailable";
   clip: ClipDetails | null;
@@ -38,7 +40,12 @@ async function request(path: string, signal: AbortSignal, options: RequestInit =
 }
 
 function project(data: unknown): Project {
-  if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "string" ||
+  const song = typeof data === "object" && data !== null && "kind" in data && data.kind === "song";
+  if (song && "reference" in data && data.reference === null && "id" in data && typeof data.id === "string" &&
+      "name" in data && typeof data.name === "string" && "clip_status" in data && ["empty", "staging", "validated", "ready", "unavailable"].includes(String(data.clip_status)) &&
+      "status" in data && ["active", "deleting"].includes(String(data.status)) && "clip" in data && "updated_at" in data && typeof data.updated_at === "string")
+    return { ...data, kind: "song", clip: data.clip_status === "ready" ? parseClipDetails(data.clip, true) : null } as Project;
+  if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "string" || ("kind" in data && data.kind !== "reference") ||
       !("name" in data) || typeof data.name !== "string" || !("reference" in data) || !data.reference ||
       !("clip_status" in data) || !["empty", "staging", "validated", "ready", "unavailable"].includes(String(data.clip_status)) ||
       !("status" in data) || !["active", "deleting"].includes(String(data.status)) ||
@@ -46,7 +53,7 @@ function project(data: unknown): Project {
       !("title" in data.reference) || (data.reference.title !== null && typeof data.reference.title !== "string") ||
       !("author_name" in data.reference) || (data.reference.author_name !== null && typeof data.reference.author_name !== "string") ||
       !("clip" in data) || !("reference_inspected_at" in data) || typeof data.reference_inspected_at !== "string") throw new Error("Invalid saved project response.");
-  return { ...data, clip: data.clip_status === "ready" ? parseClipDetails(data.clip, true) : null } as Project;
+  return { ...data, kind: "reference", clip: data.clip_status === "ready" ? parseClipDetails(data.clip, true) : null } as Project;
 }
 
 function ProposalDraftStatus({ dirty, issues }: { dirty: boolean; issues: number }) {
@@ -179,14 +186,14 @@ export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTa
     </>}
     {current && <section className="footage-section" aria-label="Saved project workspace">
       <div className="project-heading"><p className="eyebrow">Editing workspace</p><h1>{current.name}</h1></div>
-      <GuidedWorkspace key={current.id} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget}>
+      <GuidedWorkspace key={current.id} song={current.kind === "song"} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget}>
       <ProposalDraftStatus dirty={captionReviewDirty} issues={captionReviewIssues} />
-      <WorkspaceSection section="reference"><div className="reference-card"><h3>{current.reference.title || "TikTok reference"}</h3>
+      {current.reference && <WorkspaceSection section="reference"><div className="reference-card"><h3>{current.reference.title || "TikTok reference"}</h3>
         <p className="panel-scope">Creator: {current.reference.author_name || "Unavailable"}</p>
         <a href={current.reference.canonical_url} target="_blank" rel="noreferrer">Open reference on TikTok</a>
         <Details><p className="hint">Saved metadata snapshot from {current.reference_inspected_at}. The reference is fixed for this project.</p></Details>
-      </div></WorkspaceSection>
-      {current.status === "active" && <ProjectColors key={current.id} projectId={current.id} hasFootage={current.clip_status === "ready"} footageDuration={current.clip?.duration_seconds ?? null} libraryKey={current.updated_at} />}
+      </div></WorkspaceSection>}
+      {current.status === "active" && <ProjectColors key={current.id} projectId={current.id} hasFootage={current.clip_status === "ready"} footageDuration={current.clip?.duration_seconds ?? null} libraryKey={current.updated_at} song={current.kind === "song"} />}
       <WorkspaceSection section="captions"><div ref={onCaptionReviewTarget} /></WorkspaceSection>
       <WorkspaceSection section="footage">{current.status === "deleting" ? <p role="alert">Deletion is incomplete. Retry deletion from the project list.</p> :
         current.clip_status === "empty" || current.clip_status === "ready" ?

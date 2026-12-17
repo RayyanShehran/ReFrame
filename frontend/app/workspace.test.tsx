@@ -165,3 +165,21 @@ it("puts its Saved projects menu in the host header slot instead of rendering it
   expect(container.querySelector("header")).toBeNull();
   slot.remove();
 });
+
+it("opens a song project, which has no reference, while a reference project still needs one", async () => {
+  const song = { ...first, id: "33333333-3333-4333-8333-333333333333", name: "Song", kind: "song", reference: null };
+  window.history.replaceState(null, "", `/?project=${song.id}`);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/api/projects")) return ok([{ ...first, kind: "reference" }, song]);
+    if (url.endsWith(`/api/projects/${song.id}`)) return ok(song);
+    return ok({ status: "empty", song: null });
+  }));
+  const view = render(<Workspace />);
+  expect(await screen.findByRole("button", { name: "Song" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Color" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Invalid saved project response.")).not.toBeInTheDocument();
+  view.unmount();
+  vi.stubGlobal("fetch", vi.fn(async () => ok([{ ...first, reference: null }])));
+  render(<Workspace />);
+  expect(await screen.findByText("Invalid saved project response.")).toBeInTheDocument();
+});

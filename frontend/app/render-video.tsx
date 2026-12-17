@@ -41,7 +41,7 @@ function parse(data: unknown): Operation {
   return value;
 }
 
-export function RenderVideo({ grading, savedStrength, savedValues, projectId, revision, recipeReady, dirty, busy, planState, sequenceState = emptySequence, audioState = { revision: 0, ready: true, dirty: false, busy: false }, framingState = { revision: 0, ready: true, dirty: false, busy: false }, captionState = { revision: 0, ready: true, dirty: false, busy: false, enabled: false, mode: null, planRevision: null } }: { grading?: GradingState; savedStrength?: number; savedValues?: { brightness: number; contrast: number; saturation: number }; projectId: string; revision: number | null; recipeReady: boolean; dirty: boolean; busy: boolean; planState?: PlanState; sequenceState?: SequenceState; audioState?: AudioState; captionState?: CaptionState; framingState?: FramingState }) {
+export function RenderVideo({ grading, savedStrength, savedValues, projectId, revision, recipeReady, dirty, busy, planState, sequenceState = emptySequence, audioState = { revision: 0, ready: true, dirty: false, busy: false }, framingState = { revision: 0, ready: true, dirty: false, busy: false }, captionState = { revision: 0, ready: true, dirty: false, busy: false, enabled: false, mode: null, planRevision: null }, song = false }: { song?: boolean; grading?: GradingState; savedStrength?: number; savedValues?: { brightness: number; contrast: number; saturation: number }; projectId: string; revision: number | null; recipeReady: boolean; dirty: boolean; busy: boolean; planState?: PlanState; sequenceState?: SequenceState; audioState?: AudioState; captionState?: CaptionState; framingState?: FramingState }) {
   const [chosenMode, setMode] = useState<string | null>(null);
   const { operation, error, starting, start, refresh } = useMediaOperation(projectId, "render", parse, 360);
   const [loadedMotion, setLoadedMotion] = useState<{ url: string; value: Motion } | null>(null);
@@ -68,7 +68,8 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   };
   useEffect(() => { refresh(); }, [grading?.revision, grading?.version, refresh]);
   const output = operation?.output;
-  const mode = chosenMode ?? (output?.spec.sequence ? "sequence" : output?.spec.edit_plan ? "cuts" : "whole");
+  // A song project always renders its sequence: the song's beats are its cuts.
+  const mode = song ? "sequence" : chosenMode ?? (output?.spec.sequence ? "sequence" : output?.spec.edit_plan ? "cuts" : "whole");
   const cuts = mode === "cuts", sequence = mode === "sequence";
   const captionMatches = !captionState.enabled || (captionState.mode === mode && (!cuts || captionState.planRevision === planState?.revision) && (!sequence || captionState.sequenceRevision === sequenceState.revision));
   const outdated = !!output && (operation?.outdated || !recipeReady || output.spec.recipe_revision !== revision || (grading && (output.spec.grading?.settings.revision ?? 0) !== grading.revision) ||
@@ -126,21 +127,22 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
     </div></WorkspaceSurface><section className="reference-section" aria-label="Rendered video">
     <h3>Rendered video</h3>
     <p className="panel-scope">Renders your saved settings into a new MP4.</p>
-    {navigation && <button onClick={() => navigation.open("style", `preview-${projectId}`)}>Review before/after frame</button>}
-    <label>Render mode <select value={mode} onChange={e => setMode(e.target.value)} disabled={starting || running}>
-      <option value="whole">Whole clip (color + saved audio)</option><option value="cuts">Saved cut plan (cuts + color)</option><option value="sequence">Multi-clip sequence (saved slots)</option></select></label>
+    {navigation && !song && <button onClick={() => navigation.open("style", `preview-${projectId}`)}>Review before/after frame</button>}
+    {!song && <label>Render mode <select value={mode} onChange={e => setMode(e.target.value)} disabled={starting || running}>
+      <option value="whole">Whole clip (color + saved audio)</option><option value="cuts">Saved cut plan (cuts + color)</option><option value="sequence">Multi-clip sequence (saved slots)</option></select></label>}
     <div className="export-summary" aria-label="Saved export settings">
       <h4>Saved settings for this export</h4>
       <p>{sequence ? `Multi-clip sequence · Revision ${sequenceState.revision ?? "not saved"}` : cuts ? `Saved cut plan · Revision ${planState?.revision ?? "not saved"}` : "Whole clip · Cuts optional"}</p>
-      {grading && <p>Saved color: {colorModes[grading.mode]} · Color revision {grading.revision}</p>}
-      {(!grading || grading.mode === "basic") && <p>Color recipe: {revision ? `revision ${revision}` : "not saved"}{savedStrength !== undefined ? ` · Strength ${Math.round(savedStrength * 100)}%` : ""}</p>}
+      {song && <p>Color: your footage’s own colors (song projects have no reference to match)</p>}
+      {grading && !song && <p>Saved color: {colorModes[grading.mode]} · Color revision {grading.revision}</p>}
+      {!song && (!grading || grading.mode === "basic") && <p>Color recipe: {revision ? `revision ${revision}` : "not saved"}{savedStrength !== undefined ? ` · Strength ${Math.round(savedStrength * 100)}%` : ""}</p>}
       {savedValues && <p className="hint">Brightness {savedValues.brightness.toFixed(2)} · Contrast {savedValues.contrast.toFixed(2)} · Saturation {savedValues.saturation.toFixed(2)}</p>}
       <p>Saved audio: {audioState.ready ? audioModeLabels[audioState.mode ?? "original"] : "unavailable"} · Revision {audioState.revision ?? "loading"}</p>
       <p>Saved captions: {captionState.enabled ? "enabled" : "disabled"} · Revision {captionState.revision ?? "loading"}</p>
       <p>Saved format: {framingState.ready ? formatLabels[framingState.format ?? "original"] : "loading"}{framingState.dimensions ? ` · ${framingState.dimensions}` : ""}</p>
       {framingState.format && framingState.format !== "original" && <p>Saved fit: {framingState.fit === "automatic" ? "Automatic (per-slot Fill or Fit)" : framingState.fit === "fill" ? "Fill (crop edges)" : "Fit (whole image)"}</p>}
-      <label><input type="checkbox" checked={motion?.enabled ?? true} disabled={!motion || motionBusy || running} onChange={() => void toggleMotion()} /> Copy camera motion from the reference</label>
-      <p className="hint">Zooms, pans and shake per reference shot, applied to multi-clip sequence renders. {motion?.total ? `Measured: ${motion.moving} of ${motion.total} reference shots move.` : "Measured when you generate a video."}{motion?.stale ? " The reference changed since it was measured." : ""}</p>
+      {!song && <><label><input type="checkbox" checked={motion?.enabled ?? true} disabled={!motion || motionBusy || running} onChange={() => void toggleMotion()} /> Copy camera motion from the reference</label>
+      <p className="hint">Zooms, pans and shake per reference shot, applied to multi-clip sequence renders. {motion?.total ? `Measured: ${motion.moving} of ${motion.total} reference shots move.` : "Measured when you generate a video."}{motion?.stale ? " The reference changed since it was measured." : ""}</p></>}
       {motionError && <Banner tone="danger" role="alert">{motionError}</Banner>}
       {(dirty || audioState.dirty || captionState.dirty || framingState.dirty || (cuts && planState?.dirty) || (sequence && sequenceState.dirty)) && <Banner tone="warning" role="status">Unsaved drafts are not included. Save the changes below before rendering.</Banner>}
     </div>
