@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ColorRecipe } from "./color-recipe";
 
 vi.mock("./grading-controls", async importOriginal => ({ ...(await importOriginal<typeof import("./grading-controls")>()), GradingControls: () => null }));
-vi.mock("./render-video", () => ({ RenderVideo: () => null }));
+const seen = vi.hoisted(() => ({ render: [] as { grading?: unknown; song?: boolean }[] }));
+vi.mock("./render-video", () => ({ RenderVideo: (props: { grading?: unknown; song?: boolean }) => { seen.render.push(props); return null; } }));
 vi.mock("./sequence-editor", () => ({ SequenceEditor: () => null, emptySequence: { revision: null, ready: false, dirty: false, busy: false } }));
 vi.mock("./edit-plan", () => ({ EditPlan: () => null }));
 vi.mock("./audio-choices", () => ({ AudioChoices: () => null }));
@@ -102,4 +103,14 @@ it("rejects invalid saved values and blocks generation without valid analyses", 
   view.unmount(); vi.stubGlobal("fetch", vi.fn(async () => ok({ status: "empty", recipe: null })));
   render(<ColorRecipe projectId="second" analysesReady={false} />);
   expect(await screen.findByRole("button", { name: "Generate suggestion" })).toBeDisabled();
+});
+
+it("gives Export no color grading for a song project, so the sequence render is not blocked on Color", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ok({ status: "empty", recipe: null })));
+  seen.render.length = 0;
+  render(<ColorRecipe projectId="song" analysesReady song />);
+  await waitFor(() => expect(seen.render.at(-1)).toMatchObject({ song: true, grading: undefined }));
+  seen.render.length = 0;
+  render(<ColorRecipe projectId="reference" analysesReady />);
+  await waitFor(() => expect(seen.render.at(-1)?.grading).toBeDefined());
 });

@@ -245,7 +245,7 @@ export function AutomaticMaker() {
           </li>)}
           {library?.clips.map(clip => <li key={clip.id} className="saved-clip"><span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
           <li className="clip-add"><span className="clip-add-title">Add clips</span><FootagePicker actionLabel={song ? "Create and customize" : "Generate video"} label="Choose your clips" disabled={!!running} onFilesSelected={files} /></li></ul>
-          <p className="hint">MP4 or MOV, up to 100 MiB each. You can add clips before the link.</p>
+          <p className="hint">MP4 or MOV, up to 100 MiB each.{song ? "" : " You can add clips before the link."}</p>
         </li>
         {!song && <li><h2>Audio and captions</h2>
           <div className="automatic-options"><label>Audio<select value={audio} disabled={!!running} onChange={e => setAudio(e.target.value as Options["audio"])}><option value="reference">Reference audio</option><option value="original">My footage</option><option value="mix">Mix</option><option value="mute">Mute</option></select></label>
