@@ -227,8 +227,8 @@
       "type": "integer"
     },
     "algorithm_version": {
-      "const": "scdet-cut-detector-v4",
-      "default": "scdet-cut-detector-v4",
+      "const": "scdet-cut-detector-v5",
+      "default": "scdet-cut-detector-v5",
       "title": "Algorithm Version",
       "type": "string"
     },

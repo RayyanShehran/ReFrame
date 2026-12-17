@@ -24,7 +24,7 @@ function parse(data: unknown): Operation {
   const operation = data as Operation;
   if (operation.status === "ready") {
     const b = operation.blueprint;
-    if (!b || b.schema_version !== 2 || b.algorithm_version !== "scdet-cut-detector-v4" || b.threshold !== 10 ||
+    if (!b || b.schema_version !== 2 || b.algorithm_version !== "scdet-cut-detector-v5" || b.threshold !== 10 ||
         !Array.isArray(b.scdet_cut_timestamps) || !b.scdet_cut_timestamps.every(t => b.candidate_cut_timestamps.includes(t)) ||
         !Array.isArray(b.detected_cut_frames) || !b.detected_cut_frames.every(Number.isInteger) ||
         !["camera-motion-cuts-v2", "unavailable"].includes(b.cut_detector) ||
