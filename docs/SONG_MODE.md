@@ -7,6 +7,10 @@ come later.
 
 ## Flow
 
+In the app: choose **A song** on the create screen, add the song and clips, then **Create and
+customize**. In Customize, the Song section finds the beats, Cuts creates the slots (the
+spacing used is shown read-only), Audio saves "Your song", and Export renders. Through the API:
+
 1. `POST /api/projects` with `{"name": ..., "kind": "song"}`. No link.
 2. `POST /api/projects/{id}/song`: one MP3, WAV, M4A or AAC file, up to 100 MiB and 10 minutes.
    `DELETE` removes it so another can be uploaded.

@@ -2,6 +2,16 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Song projects in the app (Song mode PR1) — 2026-12-18
+
+The create screen asks whether to start from a TikTok reference or a song. A song project
+takes a song file and clips, then opens Customize, where the first section is **Song** (upload
+or replace, find the beats, see the tempo). Color does not appear. Cuts show the spacing used
+(every 2, 4 or 8 beats) read-only, Audio offers "Your song", and Export renders the sequence
+with the footage's own colors. One-click Generate is hidden for song projects. No clear beat,
+and reference-only steps on a song project, are explained in plain words. Reference projects
+are validated and shown exactly as before.
+
 ## Song projects, backend (Song mode PR1) — 2026-12-17
 
 A project can now start from an uploaded song instead of a TikTok link. Schema 25 adds
