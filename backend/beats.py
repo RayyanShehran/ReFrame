@@ -24,6 +24,7 @@ CLEAR = 0.5  # Normalized autocorrelation: click tracks reach 0.9, the reference
 TIGHTNESS = 100
 TOLERANCE_FRAMES = 2
 MIN_SLOT_FRAMES = 3
+LAG_MIN_CUTS = 6
 MAX_BEATS = 1000
 LOW_HZ = 150
 RATIOS = (4 / 3, 3 / 4, 3 / 2, 2 / 3)
@@ -157,24 +158,48 @@ def nearest(times, t):
     return min(times, key=lambda b: abs(b - t))
 
 
+def cut_lag(cuts, reference_beats):
+    """The editor's steady cut delay after the beat, in seconds, or 0 without a clear one.
+
+    Offsets are each cut's signed distance to its nearest beat, for cuts within half the median
+    beat period of one. Their median is the lag when there are at least 6 such cuts, more than
+    half lie within 1 frame of it, and it is over 1 frame and at most a quarter beat.
+    """
+    gaps = sorted(b - a for a, b in zip(reference_beats, reference_beats[1:]))
+    if not gaps:
+        return 0.0
+    period = gaps[len(gaps) // 2]
+    offsets = [t - nearest(reference_beats, t) for t in (c / 30 for c in cuts)]
+    offsets = sorted(o for o in offsets if abs(o) < period / 2)
+    if len(offsets) < LAG_MIN_CUTS:
+        return 0.0
+    lag = offsets[len(offsets) // 2]
+    tight = sum(abs(o - lag) <= 1 / 30 + 1e-9 for o in offsets)
+    # Under a frame is jitter the 2-frame window covers; over a quarter beat is syncopation.
+    if 2 * tight <= len(offsets) or abs(lag) <= 1 / 30 or abs(lag) > period / 4:
+        return 0.0
+    return lag
+
+
 def snap(cuts, reference_beats, output_beats, total_frames):
     """Move on-beat cuts onto the output music's beats, keeping their phase against the beat.
 
     `cuts` are slot boundaries in 30 fps frames on the reference timeline. A cut within 2 frames
-    of a reference beat moves to the nearest output beat plus the same phase, when that moves
-    it by 2 frames or less than half the local beat period, and keeps every slot at least 3
-    frames long. Returns (cuts, moved).
+    of a reference beat plus the editor's steady lag (`cut_lag`, usually 0) moves to the nearest
+    output beat plus the same phase, when that moves it by 2 frames or less than half the local
+    beat period, and keeps every slot at least 3 frames long. Returns (cuts, moved).
     """
     result, moved = list(cuts), 0
     if not reference_beats or not output_beats:
         return result, moved
     tolerance = TOLERANCE_FRAMES / 30 + 1e-9
+    lag = cut_lag(cuts, reference_beats)
     for index, cut in enumerate(cuts):
         t = cut / 30
-        beat = nearest(reference_beats, t)
-        if abs(t - beat) > tolerance:
+        beat = nearest(reference_beats, t - lag)
+        if abs(t - lag - beat) > tolerance:
             continue  # Off-beat in the reference: keep it off-beat.
-        frame = math.floor((nearest(output_beats, t) + t - beat) * 30 + 0.5)
+        frame = math.floor((nearest(output_beats, t - lag) + t - beat) * 30 + 0.5)
         # Up to half a beat any offset lands on its own beat; further would mean a missing one.
         gaps = [b - a for a, b in zip(reference_beats, reference_beats[1:]) if beat in (a, b)]
         half = min(gaps) * 15 if gaps else 0

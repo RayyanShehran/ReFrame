@@ -187,3 +187,58 @@ def test_a_wider_move_never_makes_a_slot_shorter_than_three_frames():
     cuts = [26, 30, 60]
     music = [b - 0.10 for b in reference_beats]
     assert beats.snap(cuts, reference_beats, music, total_frames=300) == ([26, 30, 57], 1)
+
+
+BEATS_120 = [0.5 * k for k in range(1, 20)]
+
+
+def test_a_steady_75_ms_lag_now_snaps():
+    # fk90: the editor cuts ~2.25 frames after every beat, so the 2-frame window missed them.
+    cuts = [round((b + 0.075) * 30) for b in BEATS_120[1:17:2]]  # 2 frames late after rounding.
+    assert beats.snap(cuts, BEATS_120, BEATS_120, total_frames=300)[0] == cuts
+    cuts = [c + 1 for c in cuts]  # 3 frames late: off-beat without the lag.
+    assert beats.cut_lag(cuts, BEATS_120) == pytest.approx(0.10)
+    music = [b - 0.10 for b in BEATS_120]
+    assert beats.snap(cuts, BEATS_120, music, total_frames=300) == ([c - 3 for c in cuts], 8)
+
+
+def test_scattered_offsets_find_no_lag():
+    rng = np.random.default_rng(0)
+    cuts = [round(b * 30) + int(rng.integers(-6, 7)) for b in BEATS_120[:16]]
+    assert beats.cut_lag(cuts, BEATS_120) == 0
+    cuts = [round(b * 30) + d for b, d in zip(BEATS_120, [3, -4, 6, 0, -2, 5, -6, 4])]
+    assert beats.cut_lag(cuts, BEATS_120) == 0
+
+
+def test_a_lag_under_a_frame_or_over_a_quarter_beat_is_not_a_lag():
+    on_beat = [round(b * 30) for b in BEATS_120[:10]]
+    assert beats.cut_lag(on_beat, BEATS_120) == 0
+    assert beats.cut_lag([c + 1 for c in on_beat], BEATS_120) == 0  # One frame: jitter.
+    assert beats.cut_lag([c + 5 for c in on_beat], BEATS_120) == 0  # A third of a beat.
+    assert beats.cut_lag([c + 3 for c in on_beat[:5]], BEATS_120) == 0  # Too few cuts.
+
+
+def test_deliberate_off_beat_cuts_stay_put_beside_a_lag():
+    lagged = [round(b * 30) + 3 for b in BEATS_120[:8]]
+    off = [lagged[2] + 8, lagged[5] + 8]  # Half a beat later than the lag: off-beat.
+    cuts = sorted(lagged + off)
+    music = [b - 0.10 for b in BEATS_120]
+    snapped, moved = beats.snap(cuts, BEATS_120, music, total_frames=300)
+    assert moved == 8 and all(snapped[cuts.index(c)] == c for c in off)
+
+
+def test_a_lag_never_makes_a_slot_shorter_than_three_frames():
+    lagged = [round(b * 30) + 3 for b in BEATS_120[:8]]
+    cuts = sorted(lagged + [lagged[3] - 3])  # A 3-frame shot before a lagged cut.
+    music = [b - 0.10 for b in BEATS_120]
+    snapped, _ = beats.snap(cuts, BEATS_120, music, total_frames=300)
+    assert min(np.diff([0, *snapped, 300])) >= beats.MIN_SLOT_FRAMES
+    assert snapped[cuts.index(lagged[3])] == lagged[3]
+
+
+def test_zero_lag_gives_todays_result():
+    cuts = [round(b * 30) for b in BEATS_120[:10]] + [round(BEATS_120[11] * 30) + 6]
+    assert beats.cut_lag(cuts, BEATS_120) == 0
+    music = [b - 0.10 for b in BEATS_120]
+    expected = [c - 3 for c in cuts[:10]] + [cuts[10]]
+    assert beats.snap(cuts, BEATS_120, music, total_frames=330) == (expected, 10)
