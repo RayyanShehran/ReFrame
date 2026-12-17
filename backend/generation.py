@@ -568,6 +568,10 @@ def snapshot(project_id, stop=None, deadline=None):
     current = projects.get_project(project_id)
     if current.status != "active":
         raise ReferenceError(409, "project_deleting", "Project deletion is in progress.")
+    if current.kind == "song":
+        raise ReferenceError(
+            409, "song_project", "Generate video is not available for song projects yet."
+        )
     clips = {}
     for clip in clip_library.read(project_id).clips:
         _, valid = clip_library.source(project_id, clip.id, stop=stop, deadline=deadline)

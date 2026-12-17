@@ -10,9 +10,10 @@ import color_analysis as color
 import footage_analysis as footage
 import projects
 import reference_jobs as jobs
+import songs
 from references import ReferenceError
 
-Mode = Literal["original", "reference", "mix", "mute"]
+Mode = Literal["original", "reference", "mix", "mute", "song"]
 
 
 class Choices(color.Schema):
@@ -33,6 +34,7 @@ class Settings(Choices):
     schema_version: Literal[1] = 1
     revision: int = Field(default=0, ge=0, strict=True)
     reference: ReferenceBinding | None = None
+    song: songs.Identity | None = None  # Song projects play their uploaded song, from 0 s.
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -40,13 +42,19 @@ class Settings(Choices):
     def provenance(self):
         if (self.mode in {"reference", "mix"}) != (self.reference is not None):
             raise ValueError("Reference modes require a source binding")
+        if (self.mode == "song") != (self.song is not None):
+            raise ValueError("Song mode requires a song binding")
         return self
+
+    def binding(self):
+        return self.song if self.mode == "song" else self.reference
 
 
 class Availability(color.Schema):
     original_has_audio: bool
     reference_has_audio: bool
     reference_duration_seconds: float | None = None
+    song_duration_seconds: float | None = None
 
 
 class Result(color.Schema):
@@ -67,7 +75,9 @@ def availability(project_id):
     library = clip_library.read(project_id)
     reference = jobs.get_operation(project_id, True)
     ready = reference.status == "ready"
+    song = songs.read(project_id).song
     return Availability(
+        song_duration_seconds=song.duration_seconds if song else None,
         original_has_audio=any(c.available and c.metadata.has_audio for c in library.clips),
         reference_has_audio=bool(ready and reference.media.has_audio),
         reference_duration_seconds=reference.media.duration_seconds if ready else None,
@@ -88,6 +98,8 @@ def reference_source(project_id, stop=None, deadline=None):
 
 
 def validate(project_id, choices, *, stop=None, deadline=None):
+    if choices.mode == "song":
+        return songs.source(project_id, stop, deadline)["identity"]
     binding = None
     if choices.mode in {"reference", "mix"}:
         _, binding, duration = reference_source(project_id, stop, deadline)
@@ -126,7 +138,7 @@ def read(project_id):
     message = row["message"]
     if row["state"] == "ready":
         try:
-            if validate(project_id, settings) != settings.reference:
+            if validate(project_id, settings) != settings.binding():
                 raise ReferenceError(409, "audio_stale", "Reference audio source changed.")
         except ReferenceError as exc:
             if exc.status_code == 404:
@@ -160,11 +172,11 @@ def save(project_id, request):
     revision_check(row, request.expected_revision)
     previous = Settings.model_validate_json(row["settings"]) if row else None
     binding = validate(project_id, request)
+    old = previous and (previous.song if request.mode == "song" else previous.reference)
     if (
         binding
-        and previous
-        and previous.reference
-        and (previous.reference != binding or row["state"] == "stale")
+        and old
+        and (old != binding or row["state"] == "stale")
         and not request.refresh_sources
     ):
         raise ReferenceError(
@@ -175,7 +187,8 @@ def save(project_id, request):
     timestamp = projects.now()
     settings = Settings(
         **request.model_dump(exclude={"expected_revision", "refresh_sources"}),
-        reference=binding,
+        reference=binding if request.mode in {"reference", "mix"} else None,
+        song=binding if request.mode == "song" else None,
         revision=request.expected_revision + 1,
         created_at=previous.created_at if previous else timestamp,
         updated_at=timestamp,
