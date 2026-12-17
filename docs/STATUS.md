@@ -2,6 +2,26 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Beats through weaker stretches (pacing v5) — 2026-12-17
+
+fk90's beats stopped at 9.9 s: its last two 8 s windows scored 0.47 and 0.46, under the 0.5
+clarity cutoff, at the same 90.7 BPM. 0.5 stays the gate for "this song has a beat". Once a
+song passes it, a neighbouring window at 0.4 or more keeps its beats when its tempo is within
+4% of a kept neighbour and its beats meet onset peaks at least half as well as the clear
+windows' beats. Pacing is now `scdet-cut-detector-v5`, so existing projects re-analyze once
+and rebuild their slots.
+
+| | Before | After |
+|---|---|---|
+| fk90 beats | 16, to 9.93 s | 26, to 16.56 s (on the kick within 12 ms, one at −70 ms) |
+| fk90 cuts moved at 0.05 / 0.10 s | 11 / 11 | 20 / 20 |
+| fk90 within ±1 frame at 0.05 / 0.10 s (of 20) | 10 / 11 | 17 / 20 |
+| fk.edits_ | 30 / 28 / 29 of 32 | identical slots |
+| handwritten, printed, third | no beat | no beat, identical slots |
+
+No over-snapping. Of 36 corpus references, 4 clear-beat ones gain beats and no unclear one
+changes. Details are in [BEAT_SYNC.md](BEAT_SYNC.md).
+
 ## Snapping cuts that trail the beat — 2026-12-15
 
 Some editors cut a steady few frames after the beat. fk90 cuts 75 ms after each kick, so most
