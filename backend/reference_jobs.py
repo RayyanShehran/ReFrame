@@ -132,6 +132,8 @@ def begin_operation(project_id):
         project = projects.row_project(connection, project_id)
         if project["status"] != "active":
             raise ReferenceError(409, "project_deleting", "Retry deleting this project first.")
+        if project["kind"] == "song":
+            raise ReferenceError(409, "song_project", "Song projects have no reference link.")
         saved = json.loads(project["reference"])
         canonical, video_id = canonicalize_url(saved["canonical_url"])
         if canonical != saved["canonical_url"] or video_id != saved["video_id"]:
@@ -289,6 +291,8 @@ async def worker(
             import footage_analysis as color
         elif analysis == "pacing":
             import pacing_analysis as color
+        elif analysis == "song":
+            import songs as color
         else:
             import color_analysis as color
 
@@ -419,6 +423,8 @@ async def start(
             import footage_analysis as color
         elif analysis == "pacing":
             import pacing_analysis as color
+        elif analysis == "song":
+            import songs as color
         else:
             import color_analysis as color
 
@@ -544,6 +550,9 @@ async def delete(project_id):
             import pacing_analysis as pacing
 
             await projects.storage_call(pacing.prepare_delete, project_id)
+            import songs
+
+            await projects.storage_call(songs.prepare_delete, project_id)
             import footage_analysis as footage
 
             await projects.storage_call(footage.prepare_delete, project_id)
@@ -582,6 +591,7 @@ def check_quarantine():
             "SELECT 1 FROM reference_operations WHERE cleanup_safe = 0 "
             "UNION ALL SELECT 1 FROM color_operations WHERE cleanup_safe = 0 "
             "UNION ALL SELECT 1 FROM pacing_operations WHERE cleanup_safe = 0 "
+            "UNION ALL SELECT 1 FROM song_operations WHERE cleanup_safe = 0 "
             "UNION ALL SELECT 1 FROM footage_color_operations WHERE cleanup_safe = 0 "
             "UNION ALL SELECT 1 FROM render_operations WHERE cleanup_safe = 0 "
             "UNION ALL SELECT 1 FROM grading_operations WHERE cleanup_safe = 0 "

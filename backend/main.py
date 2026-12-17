@@ -35,6 +35,7 @@ import projects
 import reference_jobs
 import reference_motion
 import sequence
+import songs
 import transcription
 import video_render
 import visual_matching
@@ -66,6 +67,7 @@ async def lifespan(_app: FastAPI):
     await projects.storage_call(color_analysis.recover)
     await projects.storage_call(assembly.recover)
     await projects.storage_call(pacing_analysis.recover)
+    await projects.storage_call(songs.recover)
     await projects.storage_call(footage_analysis.recover)
     await projects.storage_call(video_render.recover)
     await projects.storage_call(transcription.recover)
@@ -194,6 +196,35 @@ async def analyze_pacing(project_id: str):
 @app.get("/api/projects/{project_id}/pacing", response_model=pacing_analysis.Operation)
 async def get_pacing(project_id: str):
     return await projects.storage_call(pacing_analysis.get_operation, project_id)
+
+
+@app.get("/api/projects/{project_id}/song", response_model=songs.Result)
+async def read_song(project_id: str):
+    return await projects.storage_call(songs.read, project_id)
+
+
+@app.post("/api/projects/{project_id}/song", response_model=songs.Result)
+async def upload_song(project_id: str, request: Request):
+    return await songs.upload(project_id, request)
+
+
+@app.delete("/api/projects/{project_id}/song", response_model=songs.Result)
+async def remove_song(project_id: str):
+    if reference_jobs.active or reference_jobs.start_lock.locked():
+        raise ReferenceError(409, "reference_busy", "Wait for the media job before removing it.")
+    async with reference_jobs.start_lock:
+        async with projects.operation_lock:
+            return await projects.storage_call(songs.remove, project_id)
+
+
+@app.post("/api/projects/{project_id}/song/rhythm", response_model=songs.Operation, status_code=202)
+async def analyze_song(project_id: str):
+    return await reference_jobs.start(project_id, analysis="song")
+
+
+@app.get("/api/projects/{project_id}/song/rhythm", response_model=songs.Operation)
+async def get_song_rhythm(project_id: str):
+    return await projects.storage_call(songs.get_operation, project_id)
 
 
 @app.post(

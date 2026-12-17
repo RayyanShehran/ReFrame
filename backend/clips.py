@@ -198,7 +198,7 @@ def parse_probe(raw: bytes, extension: str, filename: str, size: int) -> ClipDet
     )
 
 
-async def probe_file(path: Path, extension: str, filename: str, size: int) -> ClipDetails:
+async def probe_file(path: Path, extension: str, filename: str, size: int, parse=parse_probe):
     args = [
         "ffprobe",
         "-v",
@@ -240,7 +240,7 @@ async def probe_file(path: Path, extension: str, filename: str, size: int) -> Cl
         if process.returncode is None:
             process.kill()
         await process.wait()
-    return parse_probe(bytes(output), extension, filename, size)
+    return parse(bytes(output), extension, filename, size)
 
 
 @asynccontextmanager
@@ -317,7 +317,16 @@ def sync_file(file):
 
 
 @asynccontextmanager
-async def staged_clip(request: Request, directory: Path | None = None, max_file_bytes=MAX_FILE):
+async def staged_clip(
+    request: Request,
+    directory: Path | None = None,
+    max_file_bytes=MAX_FILE,
+    *,
+    validate=validate_type,
+    probe=None,
+    prefix="clip",
+):
+    """Stage, hash and probe one upload; songs pass their own type check, probe and prefix."""
     if inspection_lock.locked():
         raise clip_error(
             503, "inspection_busy", "A clip is being inspected. Please try again shortly."
@@ -344,9 +353,9 @@ async def staged_clip(request: Request, directory: Path | None = None, max_file_
                         422, "invalid_multipart", "Send exactly one video file in the file field."
                     )
                 file = form["file"]
-                filename, extension = validate_type(file)
+                filename, extension = validate(file)
                 directory.mkdir(parents=True, exist_ok=True)
-                path = directory / f"clip-{uuid.uuid4().hex}{extension}"
+                path = directory / f"{prefix}-{uuid.uuid4().hex}{extension}"
                 size = 0
                 digest = hashlib.sha256()
                 with path.open("xb") as target:
@@ -361,7 +370,7 @@ async def staged_clip(request: Request, directory: Path | None = None, max_file_
                     await finish_thread(sync_file, target)
                 if size == 0:
                     raise clip_error(415, "unsupported_media", "The file is empty.")
-                details = await probe_file(path, extension, filename, size)
+                details = await (probe or probe_file)(path, extension, filename, size)
             # Close all multipart spools before allowing persistent commit.
             yield details, path, digest.hexdigest()
     except TimeoutError:
