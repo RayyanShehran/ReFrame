@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "Identity": {
+      "additionalProperties": false,
+      "properties": {
+        "media_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Media Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "media_sha256"
+      ],
+      "title": "Identity",
+      "type": "object"
+    },
     "ReferenceBinding": {
       "additionalProperties": false,
       "properties": {
@@ -55,7 +70,8 @@
         "original",
         "reference",
         "mix",
-        "mute"
+        "mute",
+        "song"
       ],
       "title": "Mode",
       "type": "string"
@@ -97,6 +113,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/ReferenceBinding"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "song": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Identity"
         },
         {
           "type": "null"
