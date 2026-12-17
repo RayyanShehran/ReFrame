@@ -29,6 +29,7 @@ TOLERANCE_FRAMES = 2
 MIN_SLOT_FRAMES = 3
 LAG_MIN_CUTS = 6
 MAX_BEATS = 1000
+MAX_SLOTS = 60  # A sequence holds at most 60 slots.
 LOW_HZ = 150
 RATIOS = (4 / 3, 3 / 4, 3 / 2, 2 / 3)
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
@@ -243,3 +244,23 @@ def snap(cuts, reference_beats, output_beats, total_frames):
             continue
         result[index], moved = frame, moved + 1
     return result, moved
+
+
+def grid_cuts(beat_times, every=2, total_frames=3600, min_frames=MIN_SLOT_FRAMES):
+    """Song-mode slot cuts on every `every`th beat, in 30 fps frames, and the step used.
+
+    Beats at or past `total_frames` (at most the song's first 120 s) are ignored, and a cut
+    closer than `min_frames` to the previous cut or to the end is dropped. While that leaves more
+    than 60 slots the step doubles: every 2 beats, then 4, then 8.
+    """
+    frames = [math.floor(t * 30 + 0.5) for t in beat_times]
+    step = every
+    while True:
+        cuts = []
+        for frame in frames[::step]:
+            previous = cuts[-1] if cuts else 0
+            if frame - previous >= min_frames and total_frames - frame >= min_frames:
+                cuts.append(frame)
+        if len(cuts) < MAX_SLOTS:
+            return cuts, step
+        step *= 2
