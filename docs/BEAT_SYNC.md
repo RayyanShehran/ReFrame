@@ -44,7 +44,16 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
        pick;
      - dynamic-programming beats that follow the local tempo.
    - A window's beats are **clear** when its autocorrelation strength reaches the threshold
-     calibrated by the synthetic tests. Only clear beats are kept.
+     (0.5) calibrated by the synthetic tests. Only clear beats are kept.
+   - **Weaker stretches** (since `scdet-cut-detector-v5`): 0.5 stays the gate for "this song
+     has a beat". Once a song has a clear window, a neighbouring window also keeps its beats
+     when all of these hold (`beats.clear_windows`, repeated so a chain can grow):
+     - its strength is at least 0.4 (`CONTINUE`);
+     - its tempo period is within 4% of a kept neighbour's (`TEMPO_HOLD`);
+     - **phase check:** its tracked beats sit on onset peaks (±2 envelope frames, against the
+       window's mean) at least half as well as the beats in the song's clear windows
+       (`ALIGN`).
+     A song with no clear window keeps no beats, whatever its weaker windows score.
    - The blueprint stores tempo, strength and clear beats as `rhythm` (null without audio or
      NumPy). Like the other analyses it is an observation; it is not a setting.
 3. **Slots follow every cut** (sequence schema **2**, algorithm `reference-slots-30fps-v2`).
@@ -115,7 +124,7 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
 
 | File | Covers |
 |---|---|
-| `tests/test_beats.py` | **Known tempo:** a 120 BPM click track is clear, read at 120 ± 2 BPM, with ≥90% of beats within a frame and no extra beats. **Tempo change:** both halves of 120 → 90 BPM tracked within a frame. **No beat:** irregular hits give no clear beats. **Snapping:** on-beat cuts follow music offset by one frame and keep their every-2nd-beat pattern; they follow a 3-frame (0.10 s) and a 7-frame offset; a 0.05 s offset still moves them one frame; a cut never jumps half a beat or more to a distant music beat; a cut keeps its phase; at offset 0 the reference cuts stay exactly; off-beat cuts stay, at a 1-frame and a 0.10 s offset; no clear beats falls back; snapping follows a tempo change; snapping never leaves a slot under 3 frames, also with a 3-frame move. **Editor lag:** a steady 2–3-frame lag is found and those cuts snap; scattered offsets, a 1-frame or third-of-a-beat lag and fewer than 6 cuts find none; deliberate off-beat cuts beside a lag stay; a lag never leaves a slot under 3 frames; zero lag gives today's result. |
+| `tests/test_beats.py` | **Known tempo:** a 120 BPM click track is clear, read at 120 ± 2 BPM, with ≥90% of beats within a frame and no extra beats. **Tempo change:** both halves of 120 → 90 BPM tracked within a frame. **No beat:** irregular hits give no clear beats. **Snapping:** on-beat cuts follow music offset by one frame and keep their every-2nd-beat pattern; they follow a 3-frame (0.10 s) and a 7-frame offset; a 0.05 s offset still moves them one frame; a cut never jumps half a beat or more to a distant music beat; a cut keeps its phase; at offset 0 the reference cuts stay exactly; off-beat cuts stay, at a 1-frame and a 0.10 s offset; no clear beats falls back; snapping follows a tempo change; snapping never leaves a slot under 3 frames, also with a 3-frame move. **Editor lag:** a steady 2–3-frame lag is found and those cuts snap; scattered offsets, a 1-frame or third-of-a-beat lag and fewer than 6 cuts find none; deliberate off-beat cuts beside a lag stay; a lag never leaves a slot under 3 frames; zero lag gives today's result.. **Weaker stretches:** beats continue through a 0.47 dip in a steady click track, every dip beat on its click and none between; a dip under 0.4 still loses its beats; continuation needs a clear neighbour, a held tempo and aligned onsets, and grows along a chain; irregular hits with no pulse still find no beats |
 | `tests/test_beat_slots.py` | Sequences keep 3- and 5-frame shots and merge a 1–2-frame piece into the previous slot. On-beat cuts move with an offset; at offset 0, with `original`/`mute` audio, or without clear beats, slots keep the reference cuts. A sequence built on superseded pacing is stale. |
 | `tests/test_pacing_analysis.py` | Dark cuts that scdet misses are added by the detector. A click-track reference's rhythm is measured. |
 | `tests/test_generation.py` | Checkpoints from an older pacing algorithm are rebuilt, not reused. |
@@ -254,7 +263,7 @@ because the strength is computed as before. The labels of some unclear reference
     90.0. The beats drift about 5 ms per beat between kicks, from +48 ms in the weak-kick
     intro to −32 ms.
   - **Coverage:** windows after 8 s have strength 0.46–0.47, under the 0.5 threshold, so
-    beats stop at 9.9 s.
+    beats stop at 9.9 s. Fixed in pacing v5; see "Evidence — weaker stretches".
 - **fk90 snapping:** the editor cut 75 ms (2.25 frames) after each kick. That is just outside
   the 2-frame on-beat test, so 16 of 20 cuts count as off-beat and keep the reference timing
   at any offset. The 4 cuts that do move keep their phase to the beat.
@@ -278,3 +287,46 @@ the output cut minus the same musical moment (truth cut − offset), over real c
   slot is 7 frames (fk90) and 4 (fk).
 - **No clear beat:** handwritten, printed and the third reference have identical slots before
   and after at every offset, with 0 cuts moved.
+
+## Evidence — weaker stretches, 2026-12-17
+
+Evidence is in `evidence/beats-hard/clarity/` in the e2e copy (`report.md`, `diagnose.py`,
+`corpus.py`, `replay.py`, `evaluate.py`, `align.py`, `onoff.py`). Before is main 8ce0572
+(pacing v4), after is pacing v5.
+
+**Diagnosis:** fk90's windows read 0.51, 0.52, 0.47 and 0.46, all at 90.7 BPM. Beat frames take
+the clarity of the nearest window, so everything from about 10 s was dropped. fk has one
+unclear window (0–8 s, 0.07, before the music) and the rest at 0.54–0.84. The three
+references with no beat peak at 0.36 (handwritten), 0.15 (printed) and 0.25 (third), so
+lowering 0.5 globally to 0.4 would be safe for them only by a small margin, while the
+continuation rule never applies to them.
+
+**Phase check calibration:** a simple onset ratio does not separate beat from no-beat windows
+(tracked beats find some onset either way: 1.4–4.7 in songs with no beat). Relative to the
+song's own clear windows it does: fk90's continued windows reach 0.86–0.98 of the clear
+windows' alignment, and all continued corpus windows pass 0.5. An on-beat against half-beat
+onset ratio was rejected: fk90's correct beats score 0.95 on it, because its hats fall
+between the kicks.
+
+| | Moved at 0 / 0.05 / 0.10 s | Within ±1 frame | Within ±50 ms | Mean error |
+|---|---|---|---|---|
+| fk90 before | 0 / 11 / 11 | 20 / 10 / 11 of 20 | 20 / 16 / 11 | 8.3 / 40.0 / 53.3 ms |
+| fk90 after | 0 / 20 / 20 | 20 / 17 / 20 of 20 | 20 / 20 / 20 | 8.3 / 21.7 / 8.3 ms |
+| fk before = after | 0 / 34 / 34 | 30 / 28 / 29 of 32 | 30 / 30 / 29 | 7.3 / 27.1 / 16.7 ms |
+
+- **fk90 beats:** they now run to 16.56 s instead of 9.93 s (26 beats, not 16). From 5.3 s on,
+  each is within 12 ms of a detected kick, except one at 15.89 s (−70 ms).
+- **fk90 truth beats:** the `truth.json` beats are the 20-frame cut grid moved to the kick. The
+  music runs slightly faster than that grid, so late in the song the truth beats drift off the
+  real kicks and no longer measure beat accuracy there.
+- **fk90 cuts:** all 9 cuts after 9.9 s now snap at 0.05 and 0.10 s, with a 3.0-frame lag. The
+  two false cuts stay where they are.
+- **No over-snapping:** no off-grid cut moved, no move reached half a beat, and the shortest
+  slots are 9–10 frames (fk90) and 4–5 (fk).
+- **fk:** beats and slots are identical at every offset.
+- **No clear beat:** handwritten, printed and third still find no beat, and their slots are
+  identical with 0 cuts moved.
+- **Corpus:** of 36 references, 4 clear-beat ones gain beats in continued windows (fk90,
+  fk.edits_ 7716546189902073096, jxh0.20 and prodslxughter). No unclear reference changes.
+- **Rejected:** sub-frame (parabolic) tempo refinement changed 30 tempo labels and did not
+  move fk90's tempo off 90.67, because its autocorrelation peak at lag 57 is symmetric.
