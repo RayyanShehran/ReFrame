@@ -50,6 +50,7 @@ def test_slots_follow_on_beat_cuts_when_the_music_is_offset(local, monkeypatch):
         "offset_seconds": pytest.approx(1 / 30),
         "clear_beats": True,
         "moved_cuts": 3,
+        "every_beats": None,
     }
 
 
