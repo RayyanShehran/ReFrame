@@ -326,7 +326,9 @@ def get_operation(project_id, require_active=False):
             bound = output.spec if output else spec
             current_plan = cuts.read(project_id) if bound.edit_plan else None
             grade_settings = grading_choices.read_settings(project_id)
-            current = recipe.read(project_id) if grade_settings.mode == "basic" else None
+            # A song project has no color recipe; its renders are bound to recipe revision 0.
+            basic = grade_settings.mode == "basic" and not projects.is_song(project_id)
+            current = recipe.read(project_id) if basic else None
             current_audio = audio_choices.read(project_id)
             current_captions = caption_tracks.read(project_id)
             outdated = (

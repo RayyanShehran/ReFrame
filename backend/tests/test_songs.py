@@ -226,6 +226,7 @@ def test_song_project_renders_cuts_on_every_second_beat_with_the_song_audio(loca
     assert start.status_code == 202, start.text
     done = wait(client, f"{base}/render")
     assert done["status"] == "ready", done
+    assert done["outdated"] is False  # No color recipe must not mark a song render outdated.
     output = done["output"]
     assert output["has_audio"] and output["duration_seconds"] == pytest.approx(12, abs=0.05)
     target = render.destination(pid, output["output_id"])
