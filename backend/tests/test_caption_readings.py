@@ -181,7 +181,7 @@ def test_schema_23_readings_survive_the_vision_kind_migration(local):
         db.execute("PRAGMA user_version = 23")
     projects.initialize()
     with projects.database() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 24
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 25
     assert readings.read(pid, "ocr", "namespace", "kept") == b"saved TSV"
     assert readings.read(pid, "handwriting", "namespace", "kept") == b"saved words"
     readings.save(pid, "vision", "namespace", "new", b"NONE")
