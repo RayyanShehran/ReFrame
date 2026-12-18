@@ -347,7 +347,8 @@ def style_cuts(times, steps, total_frames, min_frames=MIN_SLOT_FRAMES, intro=Tru
                 cuts.append(frames[i])
             i += steps[i] * widen
         added = []
-        if intro and len(cuts) >= 2:
+        # Only a late first beat makes an intro; a first slot long by the style's step is not one.
+        if intro and len(cuts) >= 2 and cuts[0] == frames[0]:
             gaps = sorted(b - a for a, b in zip(cuts, cuts[1:]))
             typical = gaps[len(gaps) // 2]
             if cuts[0] > INTRO_SPLIT * typical:

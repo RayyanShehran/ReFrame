@@ -328,6 +328,11 @@ def test_a_late_first_beat_splits_the_intro_into_slot_sized_pieces():
     cuts, widen, intro, _ = beats.song_cuts(rhythm(times), 600, "every_2")
     assert intro == 9 and cuts[:10] == [30 * k for k in range(1, 11)]  # 300 frames in 10 slots.
     assert all(b - a == 30 for a, b in zip(cuts[9:], cuts[10:]))
+    # A beat at 0 s is too close to the start to cut; the long first slot it leaves in a quiet
+    # section (every 4th beat) is the style's step, not a beatless intro.
+    quiet = [0.5 * k for k in range(24)]
+    energy = ([0] * 24, [-40.0] * 8 + [-25.0] * 8 + [-10.0] * 8)
+    assert beats.song_cuts(rhythm(quiet), 360, "energy", features=energy)[2] == 0
     # A short intro (under 1.5 slots) stays one slot.
     assert beats.song_cuts(rhythm([1.2 + 0.5 * k for k in range(20)]), 600)[2] == 0
 
