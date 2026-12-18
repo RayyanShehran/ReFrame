@@ -208,6 +208,20 @@ async def upload_song(project_id: str, request: Request):
     return await songs.upload(project_id, request)
 
 
+@app.post("/api/projects/{project_id}/song/trim", response_model=songs.Result)
+async def trim_song(project_id: str, request: songs.TrimRequest):
+    if reference_jobs.active or reference_jobs.start_lock.locked():
+        raise ReferenceError(409, "reference_busy", "Wait for the running job, then trim.")
+    async with reference_jobs.start_lock:
+        async with projects.operation_lock:
+            return await projects.storage_call(songs.trim, project_id, request)
+
+
+@app.get("/api/projects/{project_id}/song/audio")
+async def play_song(project_id: str):
+    return songs.AudioResponse(project_id)
+
+
 @app.delete("/api/projects/{project_id}/song", response_model=songs.Result)
 async def remove_song(project_id: str):
     if reference_jobs.active or reference_jobs.start_lock.locked():

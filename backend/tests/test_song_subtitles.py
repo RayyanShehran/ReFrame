@@ -13,8 +13,10 @@ WORDS = [(1.0, 1.4, "Hello"), (1.5, 2.0, "darkness,"), (2.1, 2.6, "my"), (2.7, 3
 def fake_model(monkeypatch, words=WORDS, speech=((0.8, 3.5),)):
     calls = []
 
-    def transcribe(path, duration, language, directory, stop, deadline, *, audio_only=False):
-        calls.append((path.name, duration, language, audio_only))
+    def transcribe(
+        path, duration, language, directory, stop, deadline, *, audio_only=False, offset=0.0
+    ):
+        calls.append((path.name, duration, language, audio_only, offset))
         cues = [captions.Cue(start=words[0][0], end=words[-1][1], text="Hello darkness my friend.")]
         return cues if words else [], language, {"fixture": "mock"}, list(words), list(speech)
 
@@ -43,7 +45,7 @@ def test_a_song_project_reads_lyrics_from_the_song_itself_and_reuses_them(local,
     result = read_song(client, pid)  # No render needed: the song is transcribed.
     assert result["status"] == "ready", result
     proposal = result["proposal"]
-    assert calls == [(calls[0][0], 6.0, "auto", True)] and calls[0][0].startswith("song-")
+    assert calls == [(calls[0][0], 6.0, "auto", True, 0.0)] and calls[0][0].startswith("song-")
     assert proposal["song"]["media_sha256"] and proposal["duration_seconds"] == 6.0
     assert proposal["binding"] is None and proposal["output_id"] is None
     assert [w["word"] for w in proposal["words"]] == ["Hello", "darkness,", "my", "friend."]

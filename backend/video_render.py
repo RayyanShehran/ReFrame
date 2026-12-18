@@ -680,8 +680,12 @@ def audio_graph(spec, original, video_start, reference, reference_start, duratio
             )
         graph.append(prefix + chain + ("[original]" if settings.mode == "mix" else "[aout]"))
     if settings.mode in {"reference", "mix", "song"}:
-        # A song plays from its start; the reference may be offset.
-        offset = 0 if settings.mode == "song" else round(settings.reference_offset_seconds * 48000)
+        # A song plays from its trim start (0 s untrimmed); the reference may be offset.
+        offset = (
+            round((settings.song.start_seconds or 0) * 48000)
+            if settings.mode == "song"
+            else round(settings.reference_offset_seconds * 48000)
+        )
         graph.append(
             f"[1:{reference['index']}]asetpts=PTS-{reference_start}/TB,"
             "aresample=48000:async=1:first_pts=0,"

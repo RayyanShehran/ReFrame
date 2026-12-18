@@ -243,7 +243,10 @@ def test_song_project_renders_cuts_on_every_second_beat_with_the_song_audio(loca
 
 def reference_only_requests_do_not_conflict_or_crash(client, pid):
     """Every read returns 200 on a song project; no request at all is a server error."""
-    skipped = {"/api/projects/{project_id}/framing/source"}  # Needs footage in every project.
+    skipped = {
+        "/api/projects/{project_id}/framing/source",  # Needs footage in every project.
+        "/api/projects/{project_id}/song/audio",  # Media: 404 until a song exists (test_song_trim).
+    }
     for route in client.app.routes:
         path = getattr(route, "path", "")
         if path.count("{") != 1 or "{project_id}" not in path:

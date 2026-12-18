@@ -420,8 +420,10 @@ def generate_song(project_id, request, row):
             409, "rhythm_outdated", "Find the song's beats again to use this cutting style."
         )
     song = songs.read(project_id).song
-    # The song is the output audio, so its first 120 s set the length and the cuts need no snap.
-    total = min(edit_plan.frames(song.duration_seconds, ROUND_FLOOR), 3600)
+    # The song is the output audio, so its window (first 120 s, or the trim) sets the length and
+    # the cuts need no snap.
+    start, end = songs.window(song)
+    total = min(edit_plan.frames(end - start, ROUND_FLOOR), 3600)
     cuts, widen, intro, fallback = beats.song_cuts(rhythm, total, style, min_shot, features)
     every = int(style[6:]) * widen if style.startswith("every_") and not fallback else None
     edges = [0, *cuts, total]

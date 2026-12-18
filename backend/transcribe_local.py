@@ -260,15 +260,18 @@ def run(path, duration, language, directory, stop, deadline):
     return transcribe(path, duration, language, directory, stop, deadline)[:3]
 
 
-def transcribe(path, duration, language, directory, stop, deadline, *, audio_only=False):
+def transcribe(
+    path, duration, language, directory, stop, deadline, *, audio_only=False, offset=0.0
+):
     """(cues, language, versions, words, speech) of the first `duration` seconds of audio.
 
-    A rendered video's audio is timed from its video stream; an audio-only file (a song) from 0."""
+    A rendered video's audio is timed from its video stream; an audio-only file (a song) from
+    `offset` seconds into it, its trim start."""
     if not model_ready():
         raise engine.RetrievalFailure("model_unavailable", f"Set up local captions: {SETUP}")
     with owned_scope(stop):
         if audio_only:
-            return decoded(path, duration, language, directory, deadline, None)
+            return decoded(path, duration, language, directory, deadline, None, offset)
         result = engine.run_command(
             [
                 shutil.which("ffprobe") or "ffprobe",
@@ -300,8 +303,9 @@ def transcribe(path, duration, language, directory, stop, deadline, *, audio_onl
         return decoded(path, duration, language, directory, deadline, video_start)
 
 
-def decoded(path, duration, language, directory, deadline, video_start):
-    """Decode to 16 kHz PCM (timed from `video_start`, or from the audio's own start) and infer."""
+def decoded(path, duration, language, directory, deadline, video_start, offset=0.0):
+    """Decode to 16 kHz PCM (timed from `video_start`, or from `offset` s into the audio) and
+    infer."""
     pcm = directory / "audio.pcm"
     timing = (
         ["-copyts", "-i", str(path), "-map", "0:a:0", "-af"]
@@ -310,7 +314,7 @@ def decoded(path, duration, language, directory, deadline, video_start):
             "aresample=16000:async=1:first_pts=0:min_hard_comp=0.001"
         ]
         if video_start is not None
-        else ["-i", str(path), "-map", "0:a:0"]
+        else [*(["-ss", f"{offset:.3f}"] if offset else []), "-i", str(path), "-map", "0:a:0"]
     )
     result = engine.run_command(
         [
