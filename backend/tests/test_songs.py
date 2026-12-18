@@ -265,3 +265,97 @@ def test_reference_only_requests_on_a_new_song_project_do_not_conflict_or_crash(
     # Starting reference work on a song project is a clear 409, not a crash.
     retrieval = client.post(f"/api/projects/{pid}/reference-media")
     assert retrieval.status_code == 409 and retrieval.json()["error"]["code"] == "song_project"
+
+
+# Cutting styles: pure helpers.
+
+
+def rhythm(times, tempo=120.0, strength=0.9):
+    return beats.Rhythm(tempo_bpm=tempo, strength=strength, clear=bool(times), beats=times)
+
+
+def test_every_n_styles_match_grid_cuts_and_report_widening():
+    times = [0.5 * k for k in range(1, 21)]  # 120 BPM from 0.5 s: beats every 15 frames.
+    for n in (1, 2, 4):
+        cuts, widen, intro, fallback = beats.song_cuts(rhythm(times), 330, f"every_{n}")
+        assert (cuts, widen) == (beats.grid_cuts(times, n, 330)[0], 1)
+        assert all(b - a == 15 * n for a, b in zip(cuts, cuts[1:]))
+        assert (widen, intro, fallback) == (1, 0, None)
+    fast = [0.3 * k for k in range(1, 400)]  # 200 BPM for 120 s.
+    assert beats.song_cuts(rhythm(fast), 3600, "every_1")[:2] == (
+        beats.grid_cuts(fast, 8, 3600)[0],
+        8,
+    )
+
+
+def test_minimum_shot_length_applies_after_the_style():
+    times = [0.5 * k for k in range(1, 21)]
+    cuts, *_ = beats.song_cuts(rhythm(times), 330, "every_1", min_frames=40)
+    assert cuts == [45, 90, 135, 180, 225, 270]  # The first slot counts too: 15 frames is short.
+    edges = [0, *cuts, 330]
+    assert min(b - a for a, b in zip(edges, edges[1:])) >= 40
+
+
+def test_strong_beats_follow_the_loudest_kick_phase_in_each_run():
+    times = [0.5 * k for k in range(1, 17)]  # 16 beats; the kick is loudest on beats 2, 6, 10, 14.
+    accent = [3.0 if k % 4 == 1 else 1.0 for k in range(16)]
+    assert beats.downbeats(times, accent) == [1.0, 3.0, 5.0, 7.0]
+    # After a 3 s gap the bar restarts on its own loudest phase.
+    later = times + [11.0 + 0.5 * k for k in range(8)]
+    accent2 = accent + [3.0 if k % 4 == 3 else 1.0 for k in range(8)]
+    assert beats.downbeats(later, accent2)[-2:] == [12.5, 14.5]
+    cuts, widen, _, _ = beats.song_cuts(rhythm(times), 300, "strong", features=(accent, [0] * 16))
+    assert cuts == [30, 90, 150, 210] and widen == 1
+
+
+def test_match_energy_cuts_faster_in_loud_sections():
+    times = [0.5 * k for k in range(1, 49)]  # 24 s: quiet, then middle, then loud 8 s sections.
+    energy = [-40.0] * 16 + [-25.0] * 16 + [-10.0] * 16
+    assert beats.energy_steps(energy) == [4] * 16 + [2] * 16 + [1] * 16
+    cuts, *_ = beats.song_cuts(rhythm(times), 740, "energy", features=([0] * 48, energy))
+    gaps = [b - a for a, b in zip(cuts, cuts[1:])]
+    assert gaps[0] == 60 and gaps[-1] == 15  # Every 4th beat when quiet, every beat when loud.
+    assert 30 in gaps
+    many = [0.25 * k for k in range(1, 480)]  # Loud for 120 s at 240 BPM: widened, and reported.
+    cuts, widen, *_ = beats.song_cuts(
+        rhythm(many), 3600, "energy", features=([0] * 479, [-10.0] * 479)
+    )
+    assert widen > 1 and len(cuts) < beats.MAX_SLOTS
+
+
+def test_a_late_first_beat_splits_the_intro_into_slot_sized_pieces():
+    times = [10 + 0.5 * k for k in range(20)]  # 10 s of intro, then a beat every 15 frames.
+    cuts, widen, intro, _ = beats.song_cuts(rhythm(times), 600, "every_2")
+    assert intro == 9 and cuts[:10] == [30 * k for k in range(1, 11)]  # 300 frames in 10 slots.
+    assert all(b - a == 30 for a, b in zip(cuts[9:], cuts[10:]))
+    # A short intro (under 1.5 slots) stays one slot.
+    assert beats.song_cuts(rhythm([1.2 + 0.5 * k for k in range(20)]), 600)[2] == 0
+
+
+def test_songs_without_a_clear_beat_cut_on_a_fixed_grid():
+    usable = rhythm([], tempo=100.0, strength=0.4)  # 2 beats at 100 BPM: every 1.2 s.
+    cuts, widen, intro, spacing = beats.song_cuts(usable, 300, "every_2")
+    assert spacing == 1.2 and cuts == [36, 72, 108, 144, 180, 216, 252, 288] and intro == 0
+    noise = rhythm([], tempo=150.0, strength=0.1)  # No usable tempo: the 1 s default.
+    cuts, _, _, spacing = beats.song_cuts(noise, 300, "strong")
+    assert spacing == beats.DEFAULT_SPACING and cuts == [30 * k for k in range(1, 10)]
+    fast = rhythm([], tempo=200.0, strength=0.5)  # 0.3 s for 120 s: widened to stay within 60.
+    cuts, widen, _, spacing = beats.song_cuts(fast, 3600, "every_1")
+    assert spacing == 0.3 and widen == 8 and len(cuts) < beats.MAX_SLOTS
+
+
+def test_beat_features_find_the_accented_kick_and_the_loud_half():
+    np = pytest.importorskip("numpy")
+    sr, period = beats.SR, 0.5
+    t = np.arange(int(16 * sr)) / sr
+    phase = np.mod(t, period)
+    kick = np.sin(2 * np.pi * 60 * t) * np.exp(-phase * 30) * (phase < 0.15)
+    bar = np.where(np.mod(np.floor(t / period), 4) == 0, 1.0, 0.3)  # Every 4th kick louder.
+    level = np.where(t < 8, 0.2, 1.0)  # Quiet first half.
+    samples = (kick * bar * level).astype(np.float32)
+    times = [round(period * k, 4) for k in range(1, 32)]
+    accent, energy = beats.beat_features(np, samples, times)
+    assert len(accent) == len(energy) == 31
+    strong = beats.downbeats(times, accent)
+    assert all(abs(b / 2 - round(b / 2)) < 1e-6 for b in strong)  # Beats at 2, 4, 6 ... s.
+    assert np.mean(energy[20:]) > np.mean(energy[:10]) + 6
