@@ -171,7 +171,6 @@ def test_song_upload_checks_type_and_project_kind(local, monkeypatch):
     result = upload(client, pid, song)
     assert result.status_code == 200, result.text
     assert result.json()["song"]["duration_seconds"] == pytest.approx(3, abs=0.05)
-    assert upload(client, pid, song).json()["error"]["code"] == "song_exists"
     assert client.delete(f"/api/projects/{pid}/song").json()["status"] == "empty"
     assert upload(client, pid, song).status_code == 200
     assert not list((directory / "project-staging").glob("song-*"))
@@ -359,3 +358,32 @@ def test_beat_features_find_the_accented_kick_and_the_loud_half():
     strong = beats.downbeats(times, accent)
     assert all(abs(b / 2 - round(b / 2)) < 1e-6 for b in strong)  # Beats at 2, 4, 6 ... s.
     assert np.mean(energy[20:]) > np.mean(energy[:10]) + 6
+
+
+def test_replacing_a_song_keeps_the_old_one_until_the_new_one_is_valid(local, monkeypatch):
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid = song_project(client)["id"]
+    first = upload(client, pid, song_file(directory / "first.wav", seconds=3)).json()["song"]
+    folder = directory / "projects" / pid
+
+    def files():
+        return sorted(p.name for p in folder.glob("song-*"))
+
+    kept = files()
+    assert len(kept) == 1
+    fake = directory / "broken.mp3"
+    fake.write_bytes(b"not audio at all")
+    long = song_file(directory / "long.wav", seconds=601)  # Over the 10-minute limit.
+    for bad, kind in ((fake, "audio/mpeg"), (long, "audio/wav")):
+        assert upload(client, pid, bad, content_type=kind).status_code in {415, 422}
+        assert client.get(f"/api/projects/{pid}/song").json() == {"status": "ready", "song": first}
+        assert files() == kept
+    second = upload(
+        client, pid, song_file(directory / "second.mp3", seconds=4), content_type="audio/mpeg"
+    )
+    assert second.status_code == 200, second.text
+    song = second.json()["song"]
+    assert song["filename"] == "second.mp3" and song["sha256"] != first["sha256"]
+    assert len(files()) == 1 and files() != kept  # The old file is gone once the new one is in.
+    assert not list((directory / "project-staging").glob("song-*"))

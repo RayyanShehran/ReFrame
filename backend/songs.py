@@ -138,6 +138,7 @@ def read(project_id):
 
 
 def begin(project_id):
+    """Check the project takes a song. Returns the current song's filename when replacing it."""
     with projects.database() as connection:
         project, song = row(connection, project_id)
         if project["status"] != "active":
@@ -145,13 +146,41 @@ def begin(project_id):
         if project["kind"] != "song":
             raise ReferenceError(409, "reference_project", "Only song projects take a song.")
         if song:
-            raise ReferenceError(409, "song_exists", "Remove the current song first.")
+            # Replacing: the current song stays until the new one is validated and in place.
+            return song["filename"] or ""
         connection.execute(
             "INSERT INTO songs(project_id, state) VALUES (?, 'staging')", (project_id,)
         )
+    return None
 
 
-def retain(project_id, path, details, digest):
+def replace(project_id, path, details, digest, old):
+    """Move the validated new song in, point the row at it, then delete the old file."""
+    destination = projects.media_path(project_id, path.name)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # shortcut: a crash between this move and the row update leaves an unreferenced file in the
+    # project folder until the project is deleted; add a sweep if that ever matters.
+    path.replace(destination)
+    try:
+        with projects.database() as connection:
+            connection.execute(
+                "UPDATE songs SET state='ready', filename=?, metadata=?, sha256=?, saved_at=? "
+                "WHERE project_id=?",
+                (path.name, details.model_dump_json(), digest, projects.now(), project_id),
+            )
+            connection.execute(
+                "UPDATE projects SET updated_at=? WHERE id=?", (projects.now(), project_id)
+            )
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    if old and old != path.name:
+        projects.media_path(project_id, old).unlink(missing_ok=True)
+
+
+def retain(project_id, path, details, digest, old=None):
+    if old is not None:
+        return replace(project_id, path, details, digest, old)
     destination = projects.media_path(project_id, path.name)
     with projects.database() as connection:
         connection.execute(
@@ -204,7 +233,7 @@ async def upload(project_id, request):
             503, "inspection_busy", "A project operation is running. Please retry shortly."
         )
     async with projects.operation_lock:
-        await projects.storage_call(begin, project_id)
+        old = await projects.storage_call(begin, project_id)
         try:
             async with clips.staged_clip(
                 request,
@@ -213,9 +242,10 @@ async def upload(project_id, request):
                 probe=probe,
                 prefix="song",
             ) as (details, path, digest):
-                await projects.storage_call(retain, project_id, path, details, digest)
+                await projects.storage_call(retain, project_id, path, details, digest, old)
         except BaseException:
-            await projects.storage_call(abort, project_id)
+            if old is None:  # A failed replacement leaves the current song as it was.
+                await projects.storage_call(abort, project_id)
             raise
         return await projects.storage_call(read, project_id)
 
