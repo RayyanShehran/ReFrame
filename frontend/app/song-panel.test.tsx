@@ -106,9 +106,13 @@ it("replaces a song without deleting it first, and keeps it when the new one fai
     return ok({ status: "ready", message: null, failure_code: null, blueprint: { ...rhythm(true).blueprint, features: { accent: [1, 1], energy: [-9, -9] } } });
   }));
   render(<SongPanel projectId={pid} />);
-  fireEvent.change(await screen.findByLabelText("Replace the song"), { target: { files: [new File(["x"], "bad.mp3")] } });
+  const input = await screen.findByLabelText("Replace the song");
+  const cleared = vi.fn();  // Clearing the input lets the same file be chosen again after a failure.
+  Object.defineProperty(input, "value", { configurable: true, get: () => "C:\\fakepath\\bad.mp3", set: cleared });
+  fireEvent.change(input, { target: { files: [new File(["x"], "bad.mp3")] } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose an MP3, WAV, M4A or AAC audio file.");
   expect(screen.getByText(/song\.m4a · 16\.7 s/)).toBeInTheDocument();
+  expect(cleared).toHaveBeenCalledWith("");
   fail = false;
   fireEvent.change(screen.getByLabelText("Replace the song"), { target: { files: [new File(["x"], "new.mp3")] } });
   expect(await screen.findByText(/new\.mp3 · 16\.7 s/)).toBeInTheDocument();

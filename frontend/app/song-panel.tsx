@@ -55,7 +55,7 @@ export function SongPanel({ projectId, onChange }: { projectId: string; onChange
     {!result && !error && <Badge state="working" role="status">Loading the song…</Badge>}
     {result?.status === "unavailable" && <Banner tone="danger" role="alert">The saved song is missing or changed. Choose the song again.</Banner>}
     {song && <p>{song.filename} · {song.duration_seconds.toFixed(1)} s{song.duration_seconds > 120 ? " · first 120 s used" : ""}</p>}
-    <label>{song ? "Replace the song" : "Choose a song"}<input type="file" accept={songTypes} disabled={busy} onChange={e => void change(e.target.files?.[0] ?? null)} /></label>
+    <label>{song ? "Replace the song" : "Choose a song"}<input type="file" accept={songTypes} disabled={busy} onChange={e => { const file = e.target.files?.[0] ?? null; e.target.value = ""; void change(file); }} /></label>
     <p className="hint">MP3, WAV, M4A or AAC, up to 100 MiB and 10 minutes.</p>
     {song && <div className="song-beats">
       <Button variant="primary" disabled={beats.starting || beats.operation?.status === "running" || (beats.operation?.status === "ready" && !outdated)} onClick={() => void beats.start()}>{beats.operation?.status === "failed" ? "Retry finding beats" : outdated ? "Find the beats again" : "Find the beats"}</Button>
