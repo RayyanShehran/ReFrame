@@ -55,7 +55,7 @@ async function request(projectId: string, signal: AbortSignal, body?: unknown, g
   } finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
 }
 
-export function ColorRecipe({ projectId, analysesReady, footageDuration = null, sourceKey = "" }: { projectId: string; analysesReady: boolean; footageDuration?: number | null; sourceKey?: string }) {
+export function ColorRecipe({ projectId, analysesReady, footageDuration = null, sourceKey = "", song = false }: { projectId: string; analysesReady: boolean; footageDuration?: number | null; sourceKey?: string; song?: boolean }) {
   const navigation = useWorkspaceNavigation();
   const [result, setResult] = useState<Result | null>(null);
   const [draft, setDraft] = useState({ selected: neutral, strength: .5 });
@@ -107,11 +107,12 @@ export function ColorRecipe({ projectId, analysesReady, footageDuration = null, 
     } finally { if (action.current === controller) { action.current = null; if (!controller.signal.aborted) setBusy(false); } }
   }
 
-  const activeRevision = grading.mode === "basic" ? recipe?.revision ?? null : 0;
-  const activeReady = grading.mode === "basic" ? result?.status === "ready" : grading.ready;
+  // Song projects keep their footage colors: no recipe or grading applies, so color is always ready.
+  const activeRevision = song ? 0 : grading.mode === "basic" ? recipe?.revision ?? null : 0;
+  const activeReady = song || (grading.mode === "basic" ? result?.status === "ready" : grading.ready);
   const activeDirty = grading.dirty || (grading.mode === "basic" && dirty);
   const activeBusy = grading.busy || (grading.mode === "basic" && busy);
-  return <><WorkspaceSection section="style">
+  return <>{!song && <WorkspaceSection section="style">
     <div className="color-workbench">
     <GradingControls projectId={projectId} sourceKey={sourceKey} analysesReady={analysesReady} sequence={sequenceState} onState={setGrading} />
     <FramePreview key={`preview-${projectId}`} projectId={projectId} duration={footageDuration} grading={grading} revision={activeRevision} recipeReady={activeReady} recipeDirty={activeDirty} recipeBusy={activeBusy} framing={framingState} />
@@ -151,12 +152,12 @@ export function ColorRecipe({ projectId, analysesReady, footageDuration = null, 
       <p className="hint">Saved {recipe.updated_at} · {recipe.suggestion_algorithm_version}</p></>}</Details>
     </section></details>
 
-    </WorkspaceSection><WorkspaceSection section="cuts"><details><summary>Single-clip cut plan</summary><EditPlan key={`plan-${projectId}`} projectId={projectId} recipeReady={activeReady && !activeDirty && !activeBusy} onState={setPlanState} /></details><SequenceEditor projectId={projectId} onState={setSequenceState} /></WorkspaceSection>
+    </WorkspaceSection>}<WorkspaceSection section="cuts">{!song && <details><summary>Single-clip cut plan</summary><EditPlan key={`plan-${projectId}`} projectId={projectId} recipeReady={activeReady && !activeDirty && !activeBusy} onState={setPlanState} /></details>}<SequenceEditor projectId={projectId} onState={setSequenceState} song={song} /></WorkspaceSection>
     <WorkspaceSection section="audio">
-    <AudioChoices sourceKey={sourceKey} key={`audio-${projectId}`} projectId={projectId} onState={setAudioState} /></WorkspaceSection><WorkspaceSection section="captions">
+    <AudioChoices sourceKey={sourceKey} key={`audio-${projectId}`} projectId={projectId} onState={setAudioState} song={song} /></WorkspaceSection><WorkspaceSection section="captions">
     <CaptionEditor sourceKey={sourceKey} key={`captions-${projectId}`} projectId={projectId} planState={planState} sequenceState={sequenceState} onState={setCaptionState} appearance={{ gradingRevision: grading.revision, recipeRevision: activeRevision, recipeReady: activeReady, recipeDirty: activeDirty, recipeBusy: activeBusy, framing: framingState }} />
     </WorkspaceSection><WorkspaceSection section="export">
-    <div className="export-workbench"><RenderVideo grading={grading} savedStrength={grading.mode === "basic" ? recipe?.strength : undefined} savedValues={grading.mode === "basic" ? recipe?.selected : undefined} framingState={framingState} projectId={projectId} revision={activeRevision} recipeReady={activeReady} dirty={activeDirty} busy={activeBusy} planState={planState} sequenceState={sequenceState} audioState={audioState} captionState={captionState} />
+    <div className="export-workbench"><RenderVideo grading={song ? undefined : grading} savedStrength={grading.mode === "basic" ? recipe?.strength : undefined} savedValues={grading.mode === "basic" ? recipe?.selected : undefined} framingState={framingState} projectId={projectId} revision={activeRevision} recipeReady={activeReady} dirty={activeDirty} busy={activeBusy} planState={planState} sequenceState={sequenceState} audioState={audioState} captionState={captionState} song={song} />
     </div></WorkspaceSection><WorkspaceSection section="framing"><FramingControls key={`framing-${projectId}`} projectId={projectId} grading={grading} onState={setFramingState} />
   </WorkspaceSection></>;
 }

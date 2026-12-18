@@ -2,6 +2,39 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Song projects in the app (Song mode PR1) — 2026-12-18
+
+The create screen asks whether to start from a TikTok reference or a song. A song project
+takes a song file and clips, then opens Customize, where the first section is **Song** (upload
+or replace, find the beats, see the tempo). Color does not appear. Cuts show the spacing used
+(every 2, 4 or 8 beats) read-only, Audio offers "Your song", and Export renders the sequence
+with the footage's own colors. One-click Generate is hidden for song projects. No clear beat,
+and reference-only steps on a song project, are explained in plain words. Reference projects
+are validated and shown exactly as before.
+
+A browser click-through (fk90 song, 7 clips) found 91 BPM and 26 beats, made 13 slots on every
+2nd beat and rendered a 16.7 s MP4 with the song as audio. It also found two bugs, now fixed and
+tested: Export blocked song renders on color matching, and every song render showed as outdated.
+
+## Song projects, backend (Song mode PR1) — 2026-12-17
+
+A project can now start from an uploaded song instead of a TikTok link. Schema 25 adds
+`projects.kind` (existing projects become `reference`, unchanged), a `songs` table and a
+`song_operations` table. The song's beats (`beats.analyze`, first 120 s) set a cut on every
+2nd beat (every 4th or 8th past 60 slots), clips are dealt in turn, and the new `song` audio
+mode renders the song from 0 s. Grading, camera motion and reference captions do not apply.
+The frontend comes next. [SONG_MODE.md](SONG_MODE.md).
+
+| fk90's audio + 7 IDK clips | Result |
+|---|---|
+| Beats | 90.67 BPM, clear |
+| Slots | 13, every 2 beats, all assigned |
+| Planned cuts on detected beats | 12/12 within 1 frame |
+| Planned cuts on true kicks | 9/12 within 1 frame (3 off by the detector's intro lag and its -70 ms beat) |
+| Cuts in the rendered MP4 | 12/12 at the planned frame, no extras |
+
+Migrating a copy of the real data (schema 22 to 25) kept every row and media file identical.
+
 ## Beats through weaker stretches (pacing v5) — 2026-12-17
 
 fk90's beats stopped at 9.9 s: its last two 8 s windows scored 0.47 and 0.46, under the 0.5

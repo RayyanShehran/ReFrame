@@ -1,0 +1,96 @@
+{
+  "$defs": {
+    "Identity": {
+      "additionalProperties": false,
+      "properties": {
+        "media_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Media Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "media_sha256"
+      ],
+      "title": "Identity",
+      "type": "object"
+    },
+    "Rhythm": {
+      "additionalProperties": false,
+      "properties": {
+        "tempo_bpm": {
+          "maximum": 200,
+          "minimum": 0,
+          "title": "Tempo Bpm",
+          "type": "number"
+        },
+        "strength": {
+          "maximum": 1,
+          "minimum": -1,
+          "title": "Strength",
+          "type": "number"
+        },
+        "clear": {
+          "title": "Clear",
+          "type": "boolean"
+        },
+        "beats": {
+          "items": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 1000,
+          "title": "Beats",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tempo_bpm",
+        "strength",
+        "clear"
+      ],
+      "title": "Rhythm",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "algorithm_version": {
+      "const": "song-beats-v1",
+      "default": "song-beats-v1",
+      "title": "Algorithm Version",
+      "type": "string"
+    },
+    "analyzed_at": {
+      "title": "Analyzed At",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/Identity"
+    },
+    "analyzed_seconds": {
+      "exclusiveMinimum": 0,
+      "maximum": 120.1,
+      "title": "Analyzed Seconds",
+      "type": "number"
+    },
+    "rhythm": {
+      "$ref": "#/$defs/Rhythm"
+    }
+  },
+  "required": [
+    "analyzed_at",
+    "source",
+    "analyzed_seconds",
+    "rhythm"
+  ],
+  "title": "Blueprint",
+  "type": "object"
+}

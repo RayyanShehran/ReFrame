@@ -27,6 +27,7 @@ import grading as grading_choices
 import projects
 import reference_engine as engine
 import sequence as sequences
+import songs
 from references import ReferenceError
 
 logger = logging.getLogger(__name__)
@@ -144,7 +145,9 @@ def specification(
         raise ReferenceError(
             409, "revision_conflict", "Include the current saved color-mode revision."
         )
-    result = recipe.read(project_id) if settings.mode == "basic" else None
+    # Song projects have no reference colours: no recipe and no grading apply to them.
+    song = projects.is_song(project_id)
+    result = recipe.read(project_id) if settings.mode == "basic" and not song else None
     if result and result.status != "ready":
         raise ReferenceError(409, "recipe_stale", "Save a valid Basic recipe before rendering.")
     if result and result.recipe.revision != expected_revision:
@@ -234,7 +237,7 @@ def specification(
             [original_id] + ([s.clip_id for s in sequence.slots] if sequence else []),
             sequence.slots if sequence else [],
         )
-        if settings.revision
+        if settings.revision and not song
         else None
     )
     motion = motion_copy.render_binding(project_id, expected_motion_revision, sequence)
@@ -323,7 +326,9 @@ def get_operation(project_id, require_active=False):
             bound = output.spec if output else spec
             current_plan = cuts.read(project_id) if bound.edit_plan else None
             grade_settings = grading_choices.read_settings(project_id)
-            current = recipe.read(project_id) if grade_settings.mode == "basic" else None
+            # A song project has no color recipe; its renders are bound to recipe revision 0.
+            basic = grade_settings.mode == "basic" and not projects.is_song(project_id)
+            current = recipe.read(project_id) if basic else None
             current_audio = audio_choices.read(project_id)
             current_captions = caption_tracks.read(project_id)
             outdated = (
@@ -504,7 +509,8 @@ def tool(args, directory, label, deadline, seconds=300, limit=65536, *, temp_bud
     return result.stdout
 
 
-def probe(path, directory, deadline, *, temp_budget=TEMP_BUDGET):
+def probe(path, directory, deadline, *, temp_budget=TEMP_BUDGET, limit=120.1):
+    """(video, audio, duration). An audio-only file (a song) returns no video stream."""
     raw = tool(
         [
             shutil.which("ffprobe") or "ffprobe",
@@ -526,15 +532,20 @@ def probe(path, directory, deadline, *, temp_budget=TEMP_BUDGET):
     )
     data = json.loads(raw)
     video = next(
-        s
-        for s in data["streams"]
-        if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")
+        (
+            s
+            for s in data["streams"]
+            if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")
+        ),
+        None,
     )
     audio = next((s for s in data["streams"] if s.get("codec_type") == "audio"), None)
-    duration = float(video.get("duration", data["format"]["duration"]))
-    if not math.isfinite(duration) or not 0 < duration <= 120.1:
+    if not video and not audio:
+        raise ValueError("No video or audio stream")
+    duration = float((video or audio).get("duration", data["format"]["duration"]))
+    if not math.isfinite(duration) or not 0 < duration <= limit:
         raise ValueError("Invalid duration")
-    for field in ("width", "height", "index"):
+    for field in ("width", "height", "index") if video else ():
         if type(video[field]) is not int or not 0 <= video[field] <= 4096:
             raise ValueError("Invalid video metadata")
     if audio and (type(audio["index"]) is not int or not 0 <= audio["index"] <= 4096):
@@ -668,8 +679,9 @@ def audio_graph(spec, original, video_start, reference, reference_start, duratio
                 f"apad=whole_len={total},atrim=end_sample={total}," + chain
             )
         graph.append(prefix + chain + ("[original]" if settings.mode == "mix" else "[aout]"))
-    if settings.mode in {"reference", "mix"}:
-        offset = round(settings.reference_offset_seconds * 48000)
+    if settings.mode in {"reference", "mix", "song"}:
+        # A song plays from its start; the reference may be offset.
+        offset = 0 if settings.mode == "song" else round(settings.reference_offset_seconds * 48000)
         graph.append(
             f"[1:{reference['index']}]asetpts=PTS-{reference_start}/TB,"
             "aresample=48000:async=1:first_pts=0,"
@@ -962,9 +974,23 @@ def pipeline(source, directory, stop, deadline):
             if settings.reference_offset_seconds >= reference_duration:
                 raise ValueError("Reference audio offset exceeds the video timeline")
             args += ["-i", str(reference_path)]
+        elif settings.mode == "song":
+            song_source = songs.source(source["project_id"], stop, deadline)
+            if song_source["identity"] != settings.song:
+                raise engine.RetrievalFailure(
+                    "source_changed", "The song changed before rendering."
+                )
+            _, reference_audio, _ = probe(
+                song_source["path"], directory, deadline, limit=songs.MAX_SECONDS + 0.1
+            )
+            # An audio-only file has no video stream: its start time is the audio stream's.
+            reference_start = float(reference_audio.get("start_time", 0))
+            if not math.isfinite(reference_start):
+                raise ValueError("Invalid song start timestamp")
+            args += ["-i", str(song_source["path"])]
         if settings.mode == "mix" and not audio:
             raise ValueError("Mix requires original audio")
-        has_audio = settings.mode in {"reference", "mix"} or (
+        has_audio = settings.mode in {"reference", "mix", "song"} or (
             settings.mode == "original" and bool(audio)
         )
         custom_audio = settings.revision > 0
@@ -1120,7 +1146,7 @@ def pipeline(source, directory, stop, deadline):
                 or not 0 < audio_duration <= duration + 0.1
                 or abs(samples / 48000 - audio_duration) > 2 * 1024 / 48000
                 or (
-                    settings.mode in {"reference", "mix"}
+                    settings.mode in {"reference", "mix", "song"}
                     and abs(audio_duration - duration) > 2 * 1024 / 48000
                 )
             ):
@@ -1168,7 +1194,10 @@ def pipeline(source, directory, stop, deadline):
 def commit(project_id, operation_id, path, output, stop, deadline):
     color.guard(stop, deadline)
     # An edit can make this revision outdated; source/analysis bindings must still match.
-    if not output.spec.grading or output.spec.grading.settings.mode == "basic":
+    if projects.is_song(project_id):
+        if footage.source(project_id, stop, deadline)["identity"] != output.spec.footage.source:
+            raise engine.RetrievalFailure("source_changed", "Footage changed before publication.")
+    elif not output.spec.grading or output.spec.grading.settings.mode == "basic":
         _, _, reference, clip = recipe.bindings(project_id, stop=stop, deadline=deadline)
         if reference != output.spec.reference or clip != output.spec.footage:
             raise engine.RetrievalFailure(
@@ -1199,6 +1228,9 @@ def commit(project_id, operation_id, path, output, stop, deadline):
             raise engine.RetrievalFailure(
                 "source_changed", "Reference audio changed before publication."
             )
+    if output.spec.audio.song:
+        if songs.source(project_id, stop, deadline)["identity"] != output.spec.audio.song:
+            raise engine.RetrievalFailure("source_changed", "The song changed before publication.")
     target = destination(project_id, output.output_id)
     if output.spec.captions.enabled:
         font_assets.validate_track(

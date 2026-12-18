@@ -7,7 +7,7 @@ import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./
 import { Badge, Banner, Details } from "./ui";
 
 type Slot = Assignment & { source_end_frame: number; output_start_frame: number; output_end_frame: number; source_hash: string | null };
-type Sequence = { schema_version: 1 | 2; revision: number; slots: Slot[]; output_frames: number };
+type Sequence = { schema_version: 1 | 2; revision: number; slots: Slot[]; output_frames: number; music?: { every_beats?: number | null } | null };
 type Result = { status: "empty" | "incomplete" | "ready" | "stale"; sequence: Sequence | null; message: string | null };
 type Draft = { id: string; clip_id: string | null; start: string; duration: string; reference_start_frame?: number | null; reference_end_frame?: number | null };
 export type SequenceState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; duration?: number };
@@ -20,7 +20,7 @@ function parse(data: unknown): Result {
   return r;
 }
 const drafts = (slots: Assignment[]): Draft[] => slots.map(s => ({ id: s.id, clip_id: s.clip_id, start: String(s.source_start_frame / 30), duration: String(s.duration_frames / 30), reference_start_frame: s.reference_start_frame, reference_end_frame: s.reference_end_frame }));
-export function SequenceEditor({ projectId, onState }: { projectId: string; onState: (state: SequenceState) => void }) {
+export function SequenceEditor({ projectId, onState, song = false }: { projectId: string; onState: (state: SequenceState) => void; song?: boolean }) {
   const navigation = useWorkspaceNavigation();
   const [result, setResult] = useState<Result | null>(null), [slots, setSlots] = useState<Draft[]>([]);
   const [clips, setClips] = useState<SourceClip[]>([]), [selected, setSelected] = useState("");
@@ -72,11 +72,12 @@ export function SequenceEditor({ projectId, onState }: { projectId: string; onSt
     finally { clearTimeout(timer); action.current = null; setBusy(false); }
   }
   return <section className="reference-section" aria-label="Multi-clip sequence">
-    <h3>Multi-clip sequence</h3><p className="panel-scope">Slots from the reference’s estimated shots, each assigned a range of your footage.</p>
-    <button disabled={busy || !result} onClick={() => sequence || dirty ? setConfirm(true) : void run("generate")}>{sequence ? "Regenerate slots from reference pacing" : "Create slots from reference pacing"}</button>
+    <h3>Multi-clip sequence</h3><p className="panel-scope">{song ? "Slots cut on the song’s beats, with your clips dealt in turn." : "Slots from the reference’s estimated shots, each assigned a range of your footage."}</p>
+    <button disabled={busy || !result} onClick={() => sequence || dirty ? setConfirm(true) : void run("generate")}>{song ? sequence ? "Recreate slots from the song’s beats" : "Create slots from the song’s beats" : sequence ? "Regenerate slots from reference pacing" : "Create slots from reference pacing"}</button>
+    {song && sequence?.music?.every_beats && <p role="status">Cut spacing: every {sequence.music.every_beats} beats{sequence.music.every_beats > 2 ? " (widened to stay within 60 slots)" : ""}</p>}
     {confirm && <div role="group" aria-label="Confirm slot replacement"><p>Replace the saved slots and unsaved edits? This clears assignments and can make captions and transcription stale.</p><button disabled={busy} onClick={() => void run("generate")}>Confirm replace slots</button><button onClick={() => setConfirm(false)}>Keep slots</button></div>}
     {sequence && <>
-      <details><summary>Automatic selection · proposals and locked ranges</summary><AssemblyReview projectId={projectId} revision={sequence.revision} savedSlots={sequence.slots} clips={clips} dirty={dirty} disabled={busy} onApply={v => { setReview(null); setSlots(drafts(v)); setSelected(v[0]?.id ?? ""); }} onPreview={v => { player.current?.pause(); setPlayingRange(false); setSelected(v.id); setReview(v); }} /></details>
+      {!song && <details><summary>Automatic selection · proposals and locked ranges</summary><AssemblyReview projectId={projectId} revision={sequence.revision} savedSlots={sequence.slots} clips={clips} dirty={dirty} disabled={busy} onApply={v => { setReview(null); setSlots(drafts(v)); setSelected(v[0]?.id ?? ""); }} onPreview={v => { player.current?.pause(); setPlayingRange(false); setSelected(v.id); setReview(v); }} /></details>}
       {result?.message && <Banner tone="info" role="status">{result.message}</Banner>}
       <div className="sequence-editor">
         <div><WorkspaceSurface name="strip"><p className="eyebrow">Sequence · select a slot to edit</p><ol className="sequence-slots">{slots.map((s, i) => <li key={s.id}>
@@ -86,7 +87,7 @@ export function SequenceEditor({ projectId, onState }: { projectId: string; onSt
         </li>)}</ol></WorkspaceSurface><button disabled={busy || slots.length >= 60} onClick={() => { const id = crypto.randomUUID(); setSlots(v => [...v, { id, clip_id: null, start: "0", duration: "1" }]); select(id); }}>Add slot</button></div>
         {slot && <div className="sequence-trim" role="group" aria-label="Selected source range">
           <h4>Slot {slots.findIndex(s => s.id === slot.id) + 1}</h4>
-          <p className="hint">{slot.reference_start_frame != null && slot.reference_end_frame != null ? `Associated reference ${(slot.reference_start_frame/30).toFixed(3)}–${(slot.reference_end_frame/30).toFixed(3)} s. This interval stays with the slot when reordered or resized.` : "No reference interval: automatic selection uses measurements for this slot. Regenerate slots from reference pacing to establish shot associations."}</p>
+          {!song && <p className="hint">{slot.reference_start_frame != null && slot.reference_end_frame != null ? `Associated reference ${(slot.reference_start_frame/30).toFixed(3)}–${(slot.reference_end_frame/30).toFixed(3)} s. This interval stays with the slot when reordered or resized.` : "No reference interval: automatic selection uses measurements for this slot. Regenerate slots from reference pacing to establish shot associations."}</p>}
           {review && <p>Reviewing proposed range; the draft is unchanged. <button onClick={() => setReview(null)}>Return to draft range</button></p>}
           <label>Source clip <select aria-label="Source clip" value={slot.clip_id ?? ""} disabled={busy || !!review} onChange={e => patch({ clip_id: e.target.value || null, start: "0" })}><option value="">Choose footage</option>{clips.map(c => <option key={c.id} value={c.id} disabled={!c.available}>{c.name}{!c.available ? " (unavailable)" : ""}</option>)}</select></label>
           <label>Slot duration (seconds) <input type="number" min={1/30} max={120} step={1/30} value={slot.duration} disabled={busy || !!review} onChange={e => patch({ duration: e.target.value })} /></label>

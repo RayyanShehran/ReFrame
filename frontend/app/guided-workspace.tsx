@@ -42,7 +42,10 @@ export function WorkspaceSurface({ name, children }: { name: "preview" | "strip"
 }
 /** The Customize editor: section rail, stage (preview and slot strip) and inspector. Inside the
  * automatic maker it also fills two header slots: a Working badge and a "Render video" shortcut. */
-export function GuidedWorkspace({ hasFootage, footageUnavailable = false, headerStatusTarget = null, headerActionTarget = null, children }: { hasFootage: boolean; footageUnavailable?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; children: ReactNode }) {
+export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song = false, headerStatusTarget = null, headerActionTarget = null, children }: { hasFootage: boolean; footageUnavailable?: boolean; song?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; children: ReactNode }) {
+  // A song project has no reference: its first section holds the song, and Color does not apply.
+  const shown = Object.entries(song ? { ...sections, reference: "Song" } : sections).filter(([key]) => !song || key !== "style") as [Section, string][];
+  const label = (section: Section) => song && section === "reference" ? "Song" : sections[section];
   const [active, setActive] = useState<Section>("cuts");
   const [slotSelection, setSlotSelection] = useState<Selection | null>(null), [cueSelection, setCueSelection] = useState<Selection | null>(null);
   const [colorSelection, setColorSelection] = useState<Selection | null>(null);
@@ -70,6 +73,11 @@ export function GuidedWorkspace({ hasFootage, footageUnavailable = false, header
   const referenceColor = reports["style-blueprint"], footageColor = reports["footage-color"];
   const next = footageUnavailable ? { section: "footage" as const, label: "Review unavailable footage" }
     : !hasFootage ? { section: "footage" as const, label: "Upload your footage" }
+    : song ? reports.song?.state !== "Ready" ? { section: "reference" as const, label: "Choose your song" }
+      : reports["song/rhythm"]?.state !== "Ready" ? { section: "reference" as const, label: "Find the song’s beats" }
+      : reports.sequence?.state !== "Ready" ? { section: "cuts" as const, label: "Create slots from the song’s beats" }
+      : reports["audio-settings"]?.state !== "Ready" ? { section: "audio" as const, label: "Save the song as your audio" }
+      : { section: "export" as const, label: "Render your video" }
     : retrieval?.state !== "Ready" || referenceColor?.state !== "Ready" || footageColor?.state !== "Ready" ? { section: "reference" as const, label: "Prepare reference and footage", focusId: "prepare-workflow" }
     : action ?? { section: "style" as const, label: "Review your color recipe" };
   function state(section: Section) {
@@ -89,20 +97,20 @@ export function GuidedWorkspace({ hasFootage, footageUnavailable = false, header
     {/* Hidden on Export, where the section's own "Render video" button starts the render. */}
     {headerActionTarget && active !== "export" && createPortal(<Button variant="primary" className="editor-render" onClick={() => open("export")}>Render video</Button>, headerActionTarget)}
     <div className="guided-workspace">
-      <div className="editor-layout"><nav className="workspace-nav" aria-label="Editing sections"><label className="workspace-section-picker">Editing section<select aria-label="Editing section" value={active} onChange={e => open(e.target.value as Section)}>{Object.entries(sections).map(([key, label]) => <option key={key} value={key}>{label} · {state(key as Section)}</option>)}</select></label>
-        <div className="workspace-section-buttons">{Object.entries(sections).map(([key, label]) => { const value = state(key as Section); return <button key={key} aria-label={label} aria-describedby={`section-state-${key}`} data-state={value} aria-current={active === key ? "page" : undefined} onClick={() => open(key as Section)}>
+      <div className="editor-layout"><nav className="workspace-nav" aria-label="Editing sections"><label className="workspace-section-picker">Editing section<select aria-label="Editing section" value={active} onChange={e => open(e.target.value as Section)}>{shown.map(([key, label]) => <option key={key} value={key}>{label} · {state(key)}</option>)}</select></label>
+        <div className="workspace-section-buttons">{shown.map(([key, label]) => { const value = state(key); return <button key={key} aria-label={label} aria-describedby={`section-state-${key}`} data-state={value} aria-current={active === key ? "page" : undefined} onClick={() => open(key as Section)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[key as Section]} /></svg><span className="rail-label">{label}</span>
           {(value === "Needs attention" || value === "Unsaved") && <span className="rail-dot" aria-hidden="true" />}<small id={`section-state-${key}`} className="visually-hidden">{value}</small></button>; })}</div></nav>
       <div className="editor-stage">
-        {working.map(([key, value]) => <p className="workspace-job" role="status" key={key}>{value.message || "Processing…"} <button onClick={() => open(value.section)}>View {sections[value.section]}</button></p>)}
+        {working.map(([key, value]) => <p className="workspace-job" role="status" key={key}>{value.message || "Processing…"} <button onClick={() => open(value.section)}>View {label(value.section)}</button></p>)}
         <div className="editor-preview" ref={monitorRef} />
         <p className="editor-info">Showing last render · unsaved edits are not previewed</p>
         <p className="editor-next">Next: {next.label}</p>
         <div className="editor-strip" ref={setStrip} />
       </div>
       <div className="editor-inspector"><div className="editor-inspector-body">
-        {activeDirty && <Banner tone="warning" role="status" className="editor-unsaved">Unsaved edits in {sections[active]}. Save them in this panel to use them in the next render.</Banner>}
-        <p className="editor-scope">{selection && ["cuts", "style", "captions"].includes(active) ? `${selection.label} · ${selection.time.toFixed(2)} s` : active === "cuts" ? "Sequence and selected slot" : active === "captions" ? "Caption track and selected cue" : "Whole project"}</p><h2 className="workspace-section-title" ref={heading} tabIndex={-1}>{sections[active]}</h2>
+        {activeDirty && <Banner tone="warning" role="status" className="editor-unsaved">Unsaved edits in {label(active)}. Save them in this panel to use them in the next render.</Banner>}
+        <p className="editor-scope">{selection && ["cuts", "style", "captions"].includes(active) ? `${selection.label} · ${selection.time.toFixed(2)} s` : active === "cuts" ? "Sequence and selected slot" : active === "captions" ? "Caption track and selected cue" : "Whole project"}</p><h2 className="workspace-section-title" ref={heading} tabIndex={-1}>{label(active)}</h2>
         {children}
       </div><div className="editor-inspector-footer" ref={setFooter} /></div>
     </div></div>

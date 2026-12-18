@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from clips import ClipDetails, finish_thread, staged_clip
 from references import ReferenceDetails, ReferenceError, inspect_reference
@@ -40,7 +40,8 @@ def identifier(value: str) -> str:
 
 class ProjectRequest(BaseModel):
     name: str
-    reference_url: str
+    kind: Literal["reference", "song"] = "reference"
+    reference_url: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -49,6 +50,13 @@ class ProjectRequest(BaseModel):
         if not 1 <= len(value) <= 80:
             raise ValueError("Project names must be 1–80 characters.")
         return value
+
+    @model_validator(mode="after")
+    def link_matches_kind(self):
+        # Song projects cut to an uploaded song; only reference projects take a TikTok link.
+        if (self.kind == "reference") != (self.reference_url is not None):
+            raise ValueError("Reference projects need a link; song projects take none.")
+        return self
 
 
 class RetainedClip(ClipDetails):
@@ -62,7 +70,8 @@ class ProjectDetails(BaseModel):
     name: str
     created_at: str
     updated_at: str
-    reference: ReferenceDetails
+    kind: Literal["reference", "song"] = "reference"
+    reference: ReferenceDetails | None
     reference_inspected_at: str
     status: Literal["active", "deleting"]
     clip_status: Literal["empty", "staging", "validated", "ready", "unavailable"]
@@ -90,7 +99,9 @@ def database():
 def media_path(project_id: str, filename: str) -> Path:
     identifier(project_id)
     # Stored names are generated, and checked again before any filesystem operation.
-    if not isinstance(filename, str) or not re.fullmatch(r"clip-[0-9a-f]{32}\.(mp4|mov)", filename):
+    if not isinstance(filename, str) or not re.fullmatch(
+        r"clip-[0-9a-f]{32}\.(mp4|mov)|song-[0-9a-f]{32}\.(mp3|wav|m4a|aac)", filename
+    ):
         raise ReferenceError(500, "storage_failure", "Project storage is unavailable.")
     return DATA_DIR / "projects" / project_id / filename
 
@@ -131,7 +142,11 @@ def get_project(project_id: str) -> ProjectDetails:
             name=row["name"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            reference=ReferenceDetails.model_validate_json(row["reference"]),
+            kind=row["kind"],
+            # Song projects keep a JSON null placeholder in the reference column.
+            reference=ReferenceDetails.model_validate_json(row["reference"])
+            if row["kind"] == "reference"
+            else None,
             reference_inspected_at=row["reference_inspected_at"],
             status=row["status"],
             clip_status=state,
@@ -148,7 +163,12 @@ def list_projects() -> list[ProjectDetails]:
     return [get_project(project_id) for project_id in ids]
 
 
-def insert_project(name: str, reference: ReferenceDetails) -> ProjectDetails:
+def is_song(project_id: str) -> bool:
+    with database() as connection:
+        return row_project(connection, project_id)["kind"] == "song"
+
+
+def insert_project(name: str, reference: ReferenceDetails | None) -> ProjectDetails:
     project_id, timestamp = str(uuid.uuid4()), now()
     with database() as connection:
         if connection.execute("SELECT count(*) FROM projects").fetchone()[0] >= 10:
@@ -156,8 +176,16 @@ def insert_project(name: str, reference: ReferenceDetails) -> ProjectDetails:
                 409, "project_limit", "You can save up to 10 projects. Delete one first."
             )
         connection.execute(
-            "INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, 'active')",
-            (project_id, name, timestamp, timestamp, reference.model_dump_json(), timestamp),
+            "INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, 'active', ?)",
+            (
+                project_id,
+                name,
+                timestamp,
+                timestamp,
+                reference.model_dump_json() if reference else "null",
+                timestamp,
+                "reference" if reference else "song",
+            ),
         )
     return get_project(project_id)
 
@@ -282,6 +310,7 @@ def initialize():
             22,
             23,
             24,
+            25,
         }:
             raise RuntimeError("Unsupported ReFrame database schema")
         connection.execute("""CREATE TABLE IF NOT EXISTS projects (
@@ -427,9 +456,26 @@ def initialize():
         connection.execute("""CREATE TABLE IF NOT EXISTS camera_motion_settings (
             project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
             revision INTEGER NOT NULL CHECK(revision >= 1), settings TEXT NOT NULL)""")
-        connection.execute("PRAGMA user_version = 24")
+        if "kind" not in {r[1] for r in connection.execute("PRAGMA table_info(projects)")}:
+            # Schema 25: song projects. Existing rows become reference projects, unchanged.
+            connection.execute(
+                "ALTER TABLE projects ADD COLUMN kind TEXT NOT NULL DEFAULT 'reference' "
+                "CHECK(kind IN ('reference','song'))"
+            )
+        connection.execute("""CREATE TABLE IF NOT EXISTS songs (
+            project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+            state TEXT NOT NULL CHECK(state IN ('staging','validated','ready','unavailable')),
+            filename TEXT, metadata TEXT, sha256 TEXT, saved_at TEXT)""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS song_operations (
+            project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+            operation_id TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL CHECK(state IN ('running','ready','failed')),
+            started_at TEXT NOT NULL, finished_at TEXT, failure_code TEXT, message TEXT,
+            source_hash TEXT NOT NULL, algorithm_version TEXT NOT NULL, blueprint TEXT,
+            cleanup_safe INTEGER NOT NULL DEFAULT 1)""")
+        connection.execute("PRAGMA user_version = 25")
     # Only generated staging names are ours. Unknown files are left untouched.
-    for path in staging.glob("clip-*"):
+    for path in [*staging.glob("clip-*"), *staging.glob("song-*")]:
         try:
             media_path(str(uuid.uuid4()), path.name)
             path.unlink()
@@ -474,7 +520,7 @@ async def storage_call(function, *args):
 
 
 async def create_project(request: ProjectRequest):
-    reference = await inspect_reference(request.reference_url)
+    reference = await inspect_reference(request.reference_url) if request.reference_url else None
     async with operation_lock:
         return await storage_call(insert_project, request.name, reference)
 

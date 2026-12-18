@@ -9,6 +9,7 @@ import { ColorRecipe } from "./color-recipe";
 import { ReferenceMedia } from "./reference-media";
 import { StyleBlueprint, type Blueprint } from "./style-blueprint";
 import { Details } from "./ui";
+import { SongPanel } from "./song-panel";
 
 export function colorDifferences(reference: Blueprint["color"], footage: Blueprint["color"]) {
   return [reference.brightness_p50 - footage.brightness_p50,
@@ -17,14 +18,20 @@ export function colorDifferences(reference: Blueprint["color"], footage: Bluepri
     ...reference.rgb_mean.map((value, index) => value - footage.rgb_mean[index])].map(value => value * 100);
 }
 
-export function ProjectColors({ projectId, hasFootage, footageDuration = null, libraryKey = "" }: { projectId: string; hasFootage: boolean; footageDuration?: number | null; libraryKey?: string }) {
-  const [mediaReady, setMediaReady] = useState(false);
+export function ProjectColors({ projectId, hasFootage, footageDuration = null, libraryKey = "", song = false }: { projectId: string; hasFootage: boolean; footageDuration?: number | null; libraryKey?: string; song?: boolean }) {
+  const [mediaReady, setMediaReady] = useState(false), [songKey, setSongKey] = useState(0);
   const [reference, setReference] = useState<Blueprint | null>(null);
   const [footage, setFootage] = useState<Blueprint | null>(null);
   const ready = reference && footage && hasFootage;
   const names = ["Median encoded brightness", "Contrast spread", "Mean HSV saturation", "Mean red", "Mean green", "Mean blue"];
   const values = (b: Blueprint) => [b.color.brightness_p50, b.color.contrast_spread, b.color.mean_hsv_saturation, ...b.color.rgb_mean];
   const differences = ready ? colorDifferences(reference.color, footage.color) : [];
+  // Song projects have no reference: no preparation, reference colors or pacing; the song sets the cuts.
+  if (song) return <>
+    <WorkspaceSection section="reference"><SongPanel projectId={projectId} onChange={() => setSongKey(v => v + 1)} /></WorkspaceSection>
+    <WorkspaceSection section="audio"><Details summary="Optional feature readiness"><OptionalFeatures key={projectId} projectId={projectId} /></Details></WorkspaceSection>
+    <ColorRecipe key={projectId} projectId={projectId} analysesReady={false} sourceKey={`${hasFootage}-${songKey}-${libraryKey}`} footageDuration={footageDuration} song />
+  </>;
   return <Preparation key={projectId} hasFootage={hasFootage}>
     <WorkspaceSection section="reference"><ReferenceMedia projectId={projectId} onReady={setMediaReady} showAnalysis={false} onColorChange={setReference} /></WorkspaceSection>
     <WorkspaceSection section="audio"><Details summary="Optional feature readiness"><OptionalFeatures key={projectId} projectId={projectId} /></Details></WorkspaceSection>
