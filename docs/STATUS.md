@@ -14,8 +14,10 @@ until the new one is valid. No schema bump: beat features and the style live in 
 fk90 song: every beat 25 cuts, every 2 12, every 4 6, strong 6, energy 13, all on detected
 beats. The third reference's audio renders on a 1.0 s grid (38/38 cuts at the planned frame).
 Reference slots on fk, fk90, handwritten, printed and third are identical before and after. The
-e2e run and the click-through found four bugs, now fixed: a false intro split, "every 1 beats" wording, video
-wording on song upload errors, and a picker that could not retry the same file.
+e2e run, the click-through and the full suite found five bugs, now fixed: a false intro split,
+"every 1 beats" wording, video wording on song upload errors, a picker that could not retry the
+same file, and null style keys added to reference slot music (now omitted, so reference sequence
+JSON is unchanged).
 
 ## Song projects in the app (Song mode PR1) — 2026-12-18
 
