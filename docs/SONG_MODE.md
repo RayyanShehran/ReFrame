@@ -46,10 +46,12 @@ A video uses at most 120 s of the song. `POST /api/projects/{id}/song/trim`
 keeps a 1-120 s window inside the song (422 `invalid_trim`, 409 `song_changed`). It is stored in
 the song's metadata, so no schema bump. The window is part of the song binding (`Identity`
 `start_seconds`/`end_seconds`, omitted when untrimmed, so untrimmed bindings are unchanged): beats
-are found inside the window (decoded from the trim start), slots cover only the window, lyrics are
+are found hearing up to 10 s of song either side of the window (a 10 s excerpt alone often falls
+under the detector's clarity) and only those inside it are kept, timed from the trim start; slots cover only the window, lyrics are
 read from it with times relative to it, and the render plays the song from the trim start. Changing
 the trim therefore makes the beats, slots (assignments reset), audio choice, subtitles proposal
-("The song's trim changed. Read the lyrics again.") and outputs stale; subtitles are read again,
+("The song's trim changed. Read the lyrics again."), beats ("The part of the song changed. Find the
+beats again.") and outputs stale; subtitles are read again,
 not shifted. In Customize > Song, Start and End sliders with **Play this part** pick the window
 (`GET .../song/audio` streams the song to the page).
 
