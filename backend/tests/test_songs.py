@@ -382,7 +382,9 @@ def test_replacing_a_song_keeps_the_old_one_until_the_new_one_is_valid(local, mo
     fake.write_bytes(b"not audio at all")
     long = song_file(directory / "long.wav", seconds=601)  # Over the 10-minute limit.
     for bad, kind in ((fake, "audio/mpeg"), (long, "audio/wav")):
-        assert upload(client, pid, bad, content_type=kind).status_code in {415, 422}
+        failed = upload(client, pid, bad, content_type=kind)
+        assert failed.status_code in {415, 422}
+        assert "video" not in failed.json()["error"]["message"].lower()
         assert client.get(f"/api/projects/{pid}/song").json() == {"status": "ready", "song": first}
         assert files() == kept
     second = upload(

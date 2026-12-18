@@ -130,8 +130,21 @@ def parse(raw, extension, filename, size):
     )
 
 
+# The shared probe words its failures for videos; a song upload names audio instead.
+PROBE_MESSAGES = {
+    "unsupported_media": "The file is not readable audio.",
+    "invalid_metadata": "The audio metadata is invalid.",
+    "inspector_unavailable": "Audio inspection is unavailable on this server.",
+}
+
+
 async def probe(path, extension, filename, size):
-    return await clips.probe_file(path, extension, filename, size, parse)
+    try:
+        return await clips.probe_file(path, extension, filename, size, parse)
+    except ReferenceError as exc:
+        if "video" in exc.message.lower() and exc.code in PROBE_MESSAGES:
+            raise ReferenceError(exc.status_code, exc.code, PROBE_MESSAGES[exc.code]) from None
+        raise
 
 
 def row(connection, project_id):
