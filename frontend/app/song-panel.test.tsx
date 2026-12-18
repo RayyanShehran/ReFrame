@@ -59,6 +59,8 @@ it("names the first section Song and leaves Color out for a song project", () =>
   expect(within(rail).getByRole("button", { name: "Song" })).toBeInTheDocument();
   expect(within(rail).queryByRole("button", { name: "Color" })).not.toBeInTheDocument();
   expect(within(rail).queryByRole("button", { name: "Reference" })).not.toBeInTheDocument();
+  expect(within(rail).getByRole("button", { name: "Subtitles" })).toBeInTheDocument();
+  expect(within(rail).queryByRole("button", { name: "Captions" })).not.toBeInTheDocument();
 });
 
 it("creates a song project with its song and clips, then opens Customize without one-click Generate", async () => {

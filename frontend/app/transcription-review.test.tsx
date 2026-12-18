@@ -76,3 +76,30 @@ it.each([true, false])("blocks applying %s stale or empty proposals", async stal
   render(<TranscriptionReview projectId="p" revision={0} hasText={false} draftToken="" busy={false} onApply={vi.fn()} onBusy={vi.fn()} />);
   expect(await screen.findByRole("button", { name: "Use these captions" })).toBeDisabled();
 });
+
+it("reads lyrics from a song, times pasted lyrics and explains a spread fallback", async () => {
+  const song = { ...ready.proposal, binding: null, duration_seconds: 12, alignment: "heard", lyrics: null, matched_words: null, lyric_words: null,
+    cues: [{ start: 1, end: 3, text: "hello darknes" }] };
+  let operation: unknown = { ...ready, status: "idle", operation_id: null, proposal: null };
+  const posted: unknown[] = [];
+  const fetcher = vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/transcription/lyrics")) {
+      posted.push(JSON.parse(options.body as string));
+      operation = { ...ready, proposal: { ...song, alignment: "spread", lyrics: "la la", cues: [{ start: 0.8, end: 11, text: "la la" }] } };
+      return ok(operation);
+    }
+    if (options.method === "POST") operation = { ...ready, proposal: song };
+    return ok(operation);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<TranscriptionReview song projectId="p" revision={0} hasText={false} draftToken="" busy={false} onApply={vi.fn()} onBusy={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Read lyrics from the song" }));
+  expect(await screen.findByText(/what was heard in the song/)).toBeVisible();
+  expect(screen.getByLabelText("Proposed cue 1 text")).toHaveValue("hello darknes");
+  fireEvent.change(screen.getByLabelText("Paste lyrics (one line per subtitle)"), { target: { value: "la la" } });
+  fireEvent.click(screen.getByRole("button", { name: "Time my pasted lyrics" }));
+  expect(await screen.findByText(/spread across the parts with vocals/)).toBeVisible();
+  expect(posted).toEqual([{ operation_id: "one", lyrics: "la la" }]);
+  await waitFor(() => expect(screen.getByLabelText("Proposed cue 1 text")).toHaveValue("la la"));
+  expect(screen.getByRole("button", { name: "Use these captions" })).toBeEnabled();
+});

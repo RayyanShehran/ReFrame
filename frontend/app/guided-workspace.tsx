@@ -44,8 +44,8 @@ export function WorkspaceSurface({ name, children }: { name: "preview" | "strip"
  * automatic maker it also fills two header slots: a Working badge and a "Render video" shortcut. */
 export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song = false, headerStatusTarget = null, headerActionTarget = null, children }: { hasFootage: boolean; footageUnavailable?: boolean; song?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; children: ReactNode }) {
   // A song project has no reference: its first section holds the song, and Color does not apply.
-  const shown = Object.entries(song ? { ...sections, reference: "Song" } : sections).filter(([key]) => !song || key !== "style") as [Section, string][];
-  const label = (section: Section) => song && section === "reference" ? "Song" : sections[section];
+  const shown = Object.entries(song ? { ...sections, reference: "Song", captions: "Subtitles" } : sections).filter(([key]) => !song || key !== "style") as [Section, string][];
+  const label = (section: Section) => song && section === "reference" ? "Song" : song && section === "captions" ? "Subtitles" : sections[section];
   const [active, setActive] = useState<Section>("cuts");
   const [slotSelection, setSlotSelection] = useState<Selection | null>(null), [cueSelection, setCueSelection] = useState<Selection | null>(null);
   const [colorSelection, setColorSelection] = useState<Selection | null>(null);
