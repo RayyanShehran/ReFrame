@@ -95,7 +95,29 @@ def test_one_click_generate_reads_the_lyrics_into_subtitles_when_the_model_is_se
         url, json={"expected_revision": done["revision"], "captions": "output_audio"}
     )
     assert again.status_code == 202, again.text
-    assert wait(client, url, timeout=180)["status"] == "ready"
+    again = wait(client, url, timeout=180)
+    assert again["status"] == "ready"
+
+    # A trimmed part with no lyrics: the old subtitles sat on the old slots, so they are turned off
+    # (keeping their style) instead of blocking the render as stale captions.
+    def instrumental(path, duration, language, directory, stop, deadline, *, audio_only, offset):
+        assert audio_only and (offset, duration) == (1.0, 4.0)
+        return [], "en", {"fixture": "mock"}, [], []
+
+    monkeypatch.setattr(trans.adapter, "transcribe", instrumental)
+    sha = client.get(f"/api/projects/{pid}/song").json()["song"]["sha256"]
+    trim = {"expected_sha256": sha, "start_seconds": 1, "end_seconds": 5}
+    assert client.post(f"/api/projects/{pid}/song/trim", json=trim).status_code == 200
+    body = {"expected_revision": again["revision"], "captions": "output_audio"}
+    assert client.post(url, json={**body, "replace_customized": True}).status_code == 202
+    done = wait(client, url, timeout=180)
+    assert done["status"] == "ready", done
+    assert any("No lyrics were heard" in note for note in done["notices"])
+    after = client.get(f"/api/projects/{pid}/captions").json()["track"]
+    assert after["enabled"] is False and after["style"] == track["style"]
+    output = client.get(f"/api/projects/{pid}/render").json()["output"]
+    assert output["output_id"] == done["output_id"]
+    assert output["duration_seconds"] == pytest.approx(4, abs=0.05)
 
 
 def test_generate_on_a_song_project_without_a_song_says_what_to_add(local):

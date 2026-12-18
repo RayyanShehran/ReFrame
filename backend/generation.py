@@ -900,13 +900,13 @@ async def worker(project_id, operation_id, data, stop):
         """Subtitles from the song when the local model is set up; otherwise a plain notice."""
         if operation.options.captions == "off":
             operation.notices.append("Subtitles are off for this video.")
-            return
+            return await locked(subtitles_off, project_id)
         if not transcribe_local.model_ready():
             operation.notices.append(
                 f"Subtitles were skipped: the local lyrics reader is not set up. To add it, "
                 f"{transcribe_local.SETUP}"
             )
-            return
+            return await locked(subtitles_off, project_id)
         current = transcription.get_operation(project_id)
         replace = current.status == "ready" and (
             current.stale or current.proposal.requested_language != "auto"
@@ -919,12 +919,12 @@ async def worker(project_id, operation_id, data, stop):
             if not error.cleanup_safe:
                 raise
             operation.notices.append(f"Subtitles were skipped: {error.message}")
-            return
+            return await locked(subtitles_off, project_id)
         if not read.proposal.cues:
             operation.notices.append(
                 "No lyrics were heard in the song, so no subtitles were added."
             )
-            return
+            return await locked(subtitles_off, project_id)
         await locked(save_lyrics, project_id, read, advance="captions")
         operation.notices.append(
             f"Subtitles: {len(read.proposal.cues)} "
@@ -1144,6 +1144,27 @@ def song_framing(project_id):
         framing.save(
             project_id, framing.SaveRequest(expected_revision=0, format="portrait", fit="fill")
         )
+
+
+def subtitles_off(project_id):
+    """Turn off subtitles left on earlier slots (keeping their style), as reference generation does
+    when it adds no captions; otherwise they would block the render as stale."""
+    previous = captions.read(project_id).track
+    if not previous or not previous.enabled:
+        return None
+    return captions.save(
+        project_id,
+        captions.SaveRequest(
+            expected_revision=previous.revision,
+            mode="sequence",
+            expected_sequence_revision=sequence.read(project_id).sequence.revision,
+            confirm_rebind=True,
+            enabled=False,
+            cues=[],
+            style=previous.style,
+            animation=previous.animation,
+        ),
+    )
 
 
 def save_lyrics(project_id, read):
