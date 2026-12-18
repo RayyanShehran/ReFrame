@@ -26,6 +26,10 @@ PCM_LIMIT = 120 * 16000 * 2
 JSON_LIMIT = 512 * 1024
 TEMP_BUDGET = 8 * 1024 * 1024
 ALGORITHM = "base-word-cues-v1"
+SETUP = (
+    "in backend run uv sync --locked --extra visual --extra transcription, then "
+    "uv run --locked --extra visual --extra transcription python transcribe_local.py setup."
+)
 MAX_SPEECH = 500
 
 
@@ -247,13 +251,7 @@ def transcribe(path, duration, language, directory, stop, deadline, *, audio_onl
 
     A rendered video's audio is timed from its video stream; an audio-only file (a song) from 0."""
     if not model_ready():
-        raise engine.RetrievalFailure(
-            "model_unavailable",
-            "Set up local captions: in backend run "
-            "uv sync --locked --extra visual --extra transcription, then "
-            "uv run --locked --extra visual --extra transcription "
-            "python transcribe_local.py setup.",
-        )
+        raise engine.RetrievalFailure("model_unavailable", f"Set up local captions: {SETUP}")
     with owned_scope(stop):
         if audio_only:
             return decoded(path, duration, language, directory, deadline, None)
@@ -343,8 +341,7 @@ def decoded(path, duration, language, directory, deadline, video_start):
     if result.returncode:
         raise engine.RetrievalFailure(
             "transcription_failed",
-            "Local inference failed. Verify the "
-            "optional transcription dependencies and pinned model setup.",
+            f"Local inference failed. If the transcription extra is not installed, {SETUP}",
         )
     try:
         data = json.loads(result.stdout)
