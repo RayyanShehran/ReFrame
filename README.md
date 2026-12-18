@@ -315,3 +315,14 @@ For optional visual matching, in `backend` run `uv sync --locked --extra visual`
 ### Editing interface
 
 ReFrame uses a compact five-section workspace with locally bundled editorial/UI fonts, shared dark surfaces, desktop comparison workbenches and stacked phone controls. Existing uploads, drafts, saved settings and video processing remain unchanged. See [interface design and focused browser verification](docs/INTERFACE_DESIGN.md).
+
+## Song projects
+
+Choose **A song** instead of a TikTok link (on the main create screen or the Workspace create
+form), add an MP3, WAV, M4A or AAC song and your clips, then **Generate video**. It finds the beats,
+cuts on every 2nd beat, frames the video 9:16, uses the song as the audio, reads the lyrics as
+subtitles when the optional transcription model is installed (otherwise it says so and skips
+them), and renders. A video uses up to 120 s of the song: the first 120 s, or the part you choose
+in Customize > Song. Customize also changes the cutting style, the subtitles (or pasted lyrics)
+and shows a framed still of any slot under Framing. Method and limits:
+[docs/SONG_MODE.md](docs/SONG_MODE.md).

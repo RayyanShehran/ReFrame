@@ -5,16 +5,17 @@ import { ColorRecipe } from "./color-recipe";
 vi.mock("./grading-controls", async importOriginal => ({ ...(await importOriginal<typeof import("./grading-controls")>()), GradingControls: () => null }));
 const seen = vi.hoisted(() => ({ render: [] as { grading?: unknown; song?: boolean }[] }));
 vi.mock("./render-video", () => ({ RenderVideo: (props: { grading?: unknown; song?: boolean }) => { seen.render.push(props); return null; } }));
-vi.mock("./sequence-editor", () => ({ SequenceEditor: () => null, emptySequence: { revision: null, ready: false, dirty: false, busy: false } }));
+const states = vi.hoisted(() => ({ sequence: null as unknown, framing: null as unknown }));
+vi.mock("./sequence-editor", async () => { const { useEffect } = await import("react"); return { SequenceEditor: ({ onState }: { onState: (s: unknown) => void }) => { useEffect(() => { if (states.sequence) onState(states.sequence); }, [onState]); return null; }, emptySequence: { revision: null, ready: false, dirty: false, busy: false } }; });
 vi.mock("./edit-plan", () => ({ EditPlan: () => null }));
 vi.mock("./audio-choices", () => ({ AudioChoices: () => null }));
 vi.mock("./caption-editor", () => ({ CaptionEditor: () => null }));
-vi.mock("./framing-controls", () => ({ FramingControls: () => null }));
+vi.mock("./framing-controls", async () => { const { useEffect } = await import("react"); return { FramingControls: ({ onState }: { onState: (s: unknown) => void }) => { useEffect(() => { if (states.framing) onState(states.framing); }, [onState]); return null; } }; });
 
 const values = { brightness: .1, contrast: 1.2, saturation: .8 };
 const saved = { status: "ready", recipe: { schema_version: 1, suggestion_algorithm_version: "sampled-color-ratios-v1", suggested: values, selected: values, strength: .5, revision: 1, updated_at: "today", explanations: ["Insufficient footage contrast variation; multiplier is neutral."] }, effective: { brightness: .05, contrast: 1.1, saturation: .9 }, message: null };
 const ok = (data: unknown) => ({ ok: true, json: async () => data } as Response);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); states.sequence = null; states.framing = null; });
 
 it("generates, adjusts, saves and restores without sending trusted source fields", async () => {
   let result: typeof saved | { status: string; recipe: null } = { status: "empty", recipe: null };
@@ -113,4 +114,22 @@ it("gives Export no color grading for a song project, so the sequence render is 
   seen.render.length = 0;
   render(<ColorRecipe projectId="reference" analysesReady />);
   await waitFor(() => expect(seen.render.at(-1)?.grading).toBeDefined());
+});
+
+it("previews a framed still of a song slot in the Framing section, with no colour recipe", async () => {
+  const slot = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", clip = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  states.sequence = { revision: 3, ready: true, dirty: false, busy: false, choices: [{ key: `slot:${slot}`, name: "Slot 1 · beach.mp4", clipId: clip, slotId: slot, start: 2, end: 4 }] };
+  states.framing = { ready: true, dirty: false, busy: false, revision: 1, format: "portrait", fit: "fill" };
+  const posted: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/frame-preview")) { posted.push(JSON.parse(options.body as string)); return { ok: false, json: async () => ({ error: { message: "Preview stopped." } }) } as Response; }
+    return ok({ status: "empty", recipe: null });
+  }));
+  render(<ColorRecipe projectId="song" analysesReady song footageDuration={10} />);
+  expect(await screen.findByRole("heading", { name: "Preview a frame of the video" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Reference / original / graded frame" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Clip or slot to inspect")).toHaveDisplayValue("Slot 1 · beach.mp4");
+  fireEvent.click(screen.getByRole("button", { name: "Update preview" }));
+  expect(await screen.findByText("Preview stopped.")).toBeVisible();
+  expect(posted).toEqual([{ expected_recipe_revision: 0, expected_framing_revision: 1, timestamp_seconds: 3, expected_grading_revision: 0, clip_id: clip, slot_id: slot, expected_sequence_revision: 3 }]);
 });

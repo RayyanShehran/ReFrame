@@ -220,11 +220,40 @@
     },
     "Identity": {
       "additionalProperties": false,
+      "description": "The song and the part of it used. Untrimmed songs carry only the hash, as before trims.",
       "properties": {
         "media_sha256": {
           "pattern": "^[0-9a-f]{64}$",
           "title": "Media Sha256",
           "type": "string"
+        },
+        "start_seconds": {
+          "anyOf": [
+            {
+              "maximum": 600,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Seconds"
+        },
+        "end_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Seconds"
         }
       },
       "required": [

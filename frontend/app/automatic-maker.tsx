@@ -12,8 +12,9 @@ import { fetchReference } from "./reference-selection";
 import { songTypes } from "./song-panel";
 
 const MiB = 1024 * 1024;
-// The stage strings generation reports, in order (backend generation.STAGES).
+// The stage strings generation reports, in order (backend generation.STAGES and SONG_STAGES).
 const STAGES = ["Reading reference", "Choosing your clips", "Matching the look", "Recreating captions", "Rendering"] as const;
+const SONG_STAGES = ["Finding the beats", "Choosing your clips", "Reading lyrics", "Rendering"] as const;
 
 type Options = { audio: "reference" | "original" | "mix" | "mute"; captions: "reference" | "output_audio" | "off"; allow_reused_ranges: boolean; matching_mode?: "subject_aware" | "measurements" };
 type Generation = MediaOperation & { project_id: string; revision: number; operation_id: string | null; stage: string | null; output_id: string | null; notices: string[]; options: Options | null; caption_review?: CaptionReview | null };
@@ -55,7 +56,7 @@ export function AutomaticMaker() {
   const [reviewTarget, setReviewTarget] = useState<HTMLDivElement | null>(null), [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null), [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [reviewDirty, setReviewDirty] = useState(false), [replaceVerified, setReplaceVerified] = useState(false);
   const [outputId, setOutputId] = useState<string | null>(null);
-  // Song projects (kind "song") cut to an uploaded song instead of a reference; one-click Generate is not available for them yet.
+  // Song projects (kind "song") cut to an uploaded song instead of a reference.
   const [kind, setKind] = useState<"reference" | "song">("reference"), [songFile, setSongFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<{ url: string; state: "checking" | "ready" | "failed"; title?: string | null; author?: string | null } | null>(null);
   const items = useRef<Item[]>([]), action = useRef<AbortController | null>(null), currentId = useRef<string | null>(null);
@@ -128,16 +129,14 @@ export function AutomaticMaker() {
   }, [previewUrl]);
   const shownPreview = preview && preview.url === previewUrl ? preview : null;
   async function generate(matchingMode: "subject_aware" | "measurements" = operation?.options?.matching_mode ?? "subject_aware", captions = captionMode, partial = false, audioMode = audio) {
-    if (action.current || running || reviewDirty || (!projectId && !link.trim())) return;
+    if (action.current || running || reviewDirty || (!projectId && (song ? !songFile : !link.trim()))) return;
     const controller = new AbortController(); action.current = controller; setBusy(true); setError("");
     try {
       let id = projectId;
-      if (!id) {
-        const saved = await request("", controller.signal, { name: "My ReFrame video", reference_url: link.trim() });
-        if (controller.signal.aborted) return;
-        id = saved.id; currentId.current = id; setProjectId(id); setProjects(all => [saved, ...all]);
-        const url = new URL(window.location.href); url.searchParams.set("project", id!); window.history.replaceState(null, "", url);
-      }
+      if (!id) id = song ? await newSongProject(controller) : await newProject(controller);
+      if (!id) return;
+      // A song's subtitles are read from the song itself ("output_audio"), or off.
+      if (song) captions = captions === "off" ? "off" : "output_audio";
       if (!await saveClips(id!, controller)) return;
       await request(`/${id}/generation`, controller.signal, { expected_revision: operation?.revision ?? 0, audio: audioMode, captions, allow_reused_ranges: allowReuse, replace_customized: replace, matching_mode: matchingMode, accept_partial_captions: partial, replace_verified_captions: replaceVerified });
       generation.refresh(); setNeedsReplace(false); setReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
@@ -160,21 +159,30 @@ export function AutomaticMaker() {
     if (!retained.clips.length) throw new Error("Choose at least one MP4 or MOV clip.");
     return true;
   }
-  /** A song project: create it, save the song and clips, then open Customize to find beats and render. */
+  /** Create the project and point the address at it; null when stopped. */
+  async function newProject(controller: AbortController, body: unknown = { name: "My ReFrame video", reference_url: link.trim() }): Promise<string | null> {
+    const saved = await request("", controller.signal, body);
+    if (controller.signal.aborted) return null;
+    currentId.current = saved.id; setProjectId(saved.id); setProjects(all => [saved, ...all]);
+    const url = new URL(window.location.href); url.searchParams.set("project", saved.id); window.history.replaceState(null, "", url);
+    return saved.id;
+  }
+  /** A new song project with its song saved; null when stopped. */
+  async function newSongProject(controller: AbortController) {
+    const id = await newProject(controller, { name: "My song video", kind: "song" });
+    if (!id) return null;
+    const body = new FormData(); body.append("file", songFile!);
+    await clipRequest(id, "/song", body, controller.signal);
+    return controller.signal.aborted ? null : id;
+  }
+  /** A song project: create it, save the song and clips, then open Customize to trim, cut and render by hand. */
   async function createSong() {
     if (action.current || running || (!projectId && !songFile)) return;
     const controller = new AbortController(); action.current = controller; setBusy(true); setError("");
     try {
-      let id = projectId;
-      if (!id) {
-        const saved = await request("", controller.signal, { name: "My song video", kind: "song" });
-        if (controller.signal.aborted) return;
-        id = saved.id; currentId.current = id; setProjectId(id); setProjects(all => [saved, ...all]);
-        const url = new URL(window.location.href); url.searchParams.set("project", id!); window.history.replaceState(null, "", url);
-        const body = new FormData(); body.append("file", songFile!);
-        await clipRequest(id!, "/song", body, controller.signal);
-      }
-      if (!await saveClips(id!, controller)) return;
+      const id = projectId ?? await newSongProject(controller);
+      if (!id) return;
+      if (!await saveClips(id, controller)) return;
       setCustomizeMounted(true); setCustomize(true);
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "The song project could not be saved."); }
     finally { if (action.current === controller) { action.current = null; setBusy(false); } }
@@ -190,7 +198,11 @@ export function AutomaticMaker() {
     {(operation?.failure_code === "footage_shortage" || allowReuse) && <label><input type="checkbox" checked={allowReuse} disabled={!!running} onChange={e => setAllowReuse(e.target.checked)} /> Allow reused footage ranges</label>}
     {needsReplace && <label><input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} /> Replace my saved sequence, color, audio and caption choices for this generation</label>}
   </>;
-  const generateButton = song ? <Button variant="primary" size="lg" className="generate-button" disabled={!!running || (!projectId && (!songFile || !queue.some(item => item.status === "pending")))} onClick={() => void createSong()}>{busy ? "Saving your song and clips…" : projectId ? "Save clips and customize" : "Create and customize"}</Button> : <Button variant="primary" size="lg" className="generate-button" disabled={!!running || (!projectId && (!link.trim() || !queue.some(item => item.status === "pending"))) || (needsReplace && !replace)} onClick={() => void generate()}>{busy ? "Saving your clips…" : operation?.status === "failed" ? "Retry generation" : outputId ? "Generate again" : "Generate video"}</Button>;
+  const generateLabel = operation?.status === "failed" ? "Retry generation" : outputId ? "Generate again" : "Generate video";
+  const generateButton = <>
+    <Button variant="primary" size="lg" className="generate-button" disabled={!!running || (!projectId && ((song ? !songFile : !link.trim()) || !queue.some(item => item.status === "pending"))) || (needsReplace && !replace)} onClick={() => void generate()}>{busy ? song ? "Saving your song and clips…" : "Saving your clips…" : generateLabel}</Button>
+    {song && <Button disabled={!!running || (!projectId && (!songFile || !queue.some(item => item.status === "pending")))} onClick={() => void createSong()}>{projectId ? "Save clips and customize" : "Create and customize"}</Button>}
+  </>;
   const failureMessage = error || generation.error || operation?.message;
   const visualRecovery = operation?.status === "failed" && ["sample_limit", "inference_failed", "cache_limit", "analysis_limit", "processing_timeout", "timeout", "deadline", "model_unavailable", "visual_setup", "dimension_limit"].includes(operation.failure_code ?? "") && (operation.stage === "Choosing your clips" || operation.failure_code === "visual_setup") && <><p>Visual matching could not finish within its limits. Your clips and completed work are saved.</p><button disabled={!!running} onClick={() => void generate("measurements", operation?.options?.captions ?? captionMode, false, operation?.options?.audio ?? audio)}>Continue using motion and scenes</button></>;
   const captionRecovery = ((operation?.status === "ready" && !!operation.caption_review?.unreadable_samples) || operation?.status === "failed" && (["caption_setup", "caption_unreadable", "caption_partial", "caption_review_required", "caption_cue_limit", "ocr_unavailable", "caption_work_limit", "caption_region_limit", "caption_style_limit", "caption_appearance_limit", "no_useful_font_match", "appearance_unusable", "ocr_failed", "ocr_output_invalid", "handwriting_unavailable"].includes(operation.failure_code ?? "") || (operation.failure_code === "generation_failed" && operation.stage === "Recreating captions"))) && <div className="caption-recovery"><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "reference", false, operation?.options?.audio ?? audio)}>Retry caption reading</button><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "off", false, operation?.options?.audio ?? audio)}>Continue without captions</button>{!!operation.caption_review?.cues.length && <><details><summary>{operation.caption_review.cues.length} detected cues — incomplete</summary><ul>{operation.caption_review.cues.map((cue, i) => <li key={i}>{cue.start.toFixed(2)}–{cue.end.toFixed(2)}: {cue.text}</li>)}</ul></details><label><input type="checkbox" checked={acceptPartial} onChange={e => setAcceptPartial(e.target.checked)} /> I want to export these incomplete captions; some words may be missing or misread.</label><button disabled={!!running || reviewDirty || !acceptPartial} onClick={() => void generate(undefined, "reference", true, operation?.options?.audio ?? audio)}>Use detected captions</button></>}</div>;
@@ -200,7 +212,7 @@ export function AutomaticMaker() {
     <AppHeader project={customize ? `${projectName} · Customize` : projectId ? projectName : "Reference in. Your video out."}
       menu={customize ? <div ref={setMenuTarget} /> : !!projects.length && <details className="project-switcher"><summary>Saved videos</summary><ul>{projects.map(project => <li key={project.id}><button onClick={() => void open(project.id)}>{project.name}</button></li>)}</ul></details>}
       actions={customize ? <><Button variant="ghost" onClick={() => setCustomize(false)}>Close Customize</Button><div className="header-action-slot" ref={setActionTarget} /></> : <button onClick={() => void open(null)}>New video</button>} />
-    <div className="page-title"><h1>{projectId ? projectName : "New video"}</h1><p>{song ? "Your song’s beats set the cuts and the song is the audio. Find the beats and render in Customize; one-click Generate for songs comes later." : projectId ? "Change your clips or choices, then generate again." : "Paste a TikTok reference, add your clips, then generate."}</p></div>
+    <div className="page-title"><h1>{projectId ? projectName : "New video"}</h1><p>{song ? "Your song’s beats set the cuts and the song is the audio. Generate makes the video; Customize trims the song and changes the cuts or subtitles." : projectId ? "Change your clips or choices, then generate again." : "Paste a TikTok reference, add your clips, then generate."}</p></div>
     {showResult && <section className="automatic-result" aria-label="Your video"><h2>Your video</h2>
       {operation?.status !== "ready" && <p className="hint">Your previous video stays available until a replacement succeeds.</p>}
       <video controls playsInline preload="metadata" src={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/video`} aria-label="Generated video" />
@@ -210,7 +222,7 @@ export function AutomaticMaker() {
     </section>}
     {operation?.status === "running" && <section className="progress-panel" role="status" aria-label="Generation progress">
       <h2>Generating your video</h2>
-      {(STAGES as readonly string[]).includes(operation.stage ?? "") ? <ProgressSteps aria-label="Generation stages" steps={STAGES} current={operation.stage!} /> : <p>{operation.stage}</p>}
+      {((song ? SONG_STAGES : STAGES) as readonly string[]).includes(operation.stage ?? "") ? <ProgressSteps aria-label="Generation stages" steps={song ? SONG_STAGES : STAGES} current={operation.stage!} /> : <p>{operation.stage}</p>}
       <Button onClick={() => void generation.start({}, "/cancel")}>Cancel</Button>
     </section>}
     {/* One danger banner, with every recovery path for the failure grouped beneath it. */}
@@ -227,7 +239,7 @@ export function AutomaticMaker() {
         {song ? <li><h2>Song</h2>
           {projectId ? <p className="hint">Change the song in Customize.</p> : <>
           <label>Your song<input aria-label="Your song" type="file" accept={songTypes} disabled={running} onChange={e => setSongFile(e.target.files?.[0] ?? null)} /></label>
-          <p className="hint">MP3, WAV, M4A or AAC, up to 100 MiB and 10 minutes. Its beats set the cuts; only the first 120 s are used.</p></>}
+          <p className="hint">MP3, WAV, M4A or AAC, up to 100 MiB and 10 minutes. Its beats set the cuts; the first 120 s are used, or trim it in Customize.</p></>}
         </li> : <li><h2>Reference link</h2>
           <label>TikTok reference link<input aria-label="TikTok reference link" type="url" placeholder="https://www.tiktok.com/…" value={link} disabled={running || !!projectId} onChange={e => setLink(e.target.value)} /></label>
           <div aria-live="polite">{shownPreview?.state === "checking" ? <p className="hint">Checking reference…</p>
@@ -244,9 +256,13 @@ export function AutomaticMaker() {
             {item.status !== "succeeded" && <button disabled={!!running} onClick={() => { if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); } update(items.current.filter(value => value.id !== item.id)); }}>Remove {item.file.name}</button>}
           </li>)}
           {library?.clips.map(clip => <li key={clip.id} className="saved-clip"><span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
-          <li className="clip-add"><span className="clip-add-title">Add clips</span><FootagePicker actionLabel={song ? "Create and customize" : "Generate video"} label="Choose your clips" disabled={!!running} onFilesSelected={files} /></li></ul>
+          <li className="clip-add"><span className="clip-add-title">Add clips</span><FootagePicker actionLabel={generateLabel} label="Choose your clips" disabled={!!running} onFilesSelected={files} /></li></ul>
           <p className="hint">MP4 or MOV, up to 100 MiB each.{song ? "" : " You can add clips before the link."}</p>
         </li>
+        {song && <li><h2>Subtitles</h2>
+          <div className="automatic-options"><label>Subtitles<select value={captionMode === "off" ? "off" : "output_audio"} disabled={!!running} onChange={e => setCaptionMode(e.target.value as Options["captions"])}><option value="output_audio">Read the lyrics from the song</option><option value="off">Off</option></select></label></div>
+          <p className="hint">{captionMode === "off" ? "No subtitles." : "Reads the words in the song on this computer when the local lyrics reader is set up; otherwise the video is made without them. Check or paste the lyrics in Customize."}</p>
+        </li>}
         {!song && <li><h2>Audio and captions</h2>
           <div className="automatic-options"><label>Audio<select value={audio} disabled={!!running} onChange={e => setAudio(e.target.value as Options["audio"])}><option value="reference">Reference audio</option><option value="original">My footage</option><option value="mix">Mix</option><option value="mute">Mute</option></select></label>
           <label>Captions<select value={captionMode} disabled={!!running} onChange={e => setCaptionMode(e.target.value as Options["captions"])}><option value="reference">Recreate reference captions</option><option value="output_audio">Caption my audio in reference style</option><option value="off">Off</option></select></label></div>

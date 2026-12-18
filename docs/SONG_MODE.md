@@ -3,12 +3,14 @@
 A song project cuts your clips to a song you upload instead of copying a TikTok reference. The
 song's beats set the cuts and the song is the output's audio. This is PR1 of Song mode: an
 audio-only beat-cut project; PR2 adds cutting styles, a grid for songs without a clear beat, a
-split intro and safe song replacement; PR3 adds subtitles read from the song or pasted. Trimming
-the song and smarter clip choice come later.
+split intro and safe song replacement; PR3 adds subtitles read from the song or pasted; PR4 adds
+one-click Generate, trimming the song, and splitting long beatless gaps and outros. Smarter clip
+choice comes later.
 
 ## Flow
 
-In the app: choose **A song** on the create screen, add the song and clips, then **Create and
+In the app: choose **A song** on the create screen (or the Workspace create form), add the song
+and clips, then **Generate video** for the whole video in one click (below), or **Create and
 customize**. In Customize, the Song section finds the beats, Cuts creates the slots in a cutting
 style with a shortest shot (changing either rebuilds the slots and resets their assignments, after
 a warning), Audio saves "Your song", and Export renders. Through the API:
@@ -27,13 +29,39 @@ a warning), Audio saves "Your song", and Export renders. Through the API:
 7. `POST /api/projects/{id}/render` with the sequence and audio revisions, as for any sequence.
    Add the caption revision to burn in subtitles (below).
 
+## One-click Generate
+
+`POST /api/projects/{id}/generate` on a song project (409 `song_required` "Add your song before
+generating." without one) runs: **Finding the beats** (the song rhythm operation), **Choosing your
+clips** (slots in the project's last cutting style, `every_2` at first; framing saved as 9:16
+fill when never saved; audio mode `song`), **Reading lyrics** and **Rendering**. Reading lyrics
+is skipped with a plain notice when subtitles are off, the transcription extra or model is
+missing (the notice gives the setup command), the model fails, or no words are heard; otherwise
+the heard lines are saved as subtitles (provenance `automatic_transcription`) and burned in.
+
+## Trim
+
+A video uses at most 120 s of the song. `POST /api/projects/{id}/song/trim`
+(`expected_sha256`, `start_seconds`, `end_seconds`, both `null` to go back to the first 120 s)
+keeps a 1-120 s window inside the song (422 `invalid_trim`, 409 `song_changed`). It is stored in
+the song's metadata, so no schema bump. The window is part of the song binding (`Identity`
+`start_seconds`/`end_seconds`, omitted when untrimmed, so untrimmed bindings are unchanged): beats
+are found hearing up to 10 s of song either side of the window (a 10 s excerpt alone often falls
+under the detector's clarity) and only those inside it are kept, timed from the trim start; slots cover only the window, lyrics are
+read from it with times relative to it, and the render plays the song from the trim start. Changing
+the trim therefore makes the beats, slots (assignments reset), audio choice, subtitles proposal
+("The song's trim changed. Read the lyrics again."), beats ("The part of the song changed. Find the
+beats again.") and outputs stale; subtitles are read again,
+not shifted. In Customize > Song, Start and End sliders with **Play this part** pick the window
+(`GET .../song/audio` streams the song to the page).
+
 ## Subtitles
 
 The Subtitles section (Captions in reference projects) reads lyrics from the song itself, not a
 render, so it works before the first render.
 
 1. `POST /api/projects/{id}/transcription` (`language` auto/en/ar) runs the optional local
-   faster-whisper model on the song's first 120 s (audio only, from 0 s) in the background. The
+   faster-whisper model on the part of the song the video uses (audio only, from the trim start) in the background. The
    proposal keeps the heard words with times, the voice-activity regions and the heard cues, and is
    bound to the song's SHA-256. A second `POST` with the same song and language returns it; another
    language needs `replace`. Replacing the song marks it stale ("The song changed…"). Without the
@@ -55,7 +83,7 @@ instead of failing the whole transcription (renders benefit too).
 ## Method
 
 - **Beats.** `beats.analyze`, the same detector reference projects use
-  ([BEAT_SYNC.md](BEAT_SYNC.md)), on the song's first 120 s, decoded to mono 22,050 Hz.
+  ([BEAT_SYNC.md](BEAT_SYNC.md)), on the part of the song the video uses, decoded to mono 22,050 Hz.
 - **Beat features.** With the beats, each beat's kick accent (the low-band (<150 Hz) onset
   peak within 2 frames) and loudness (RMS in dB over +-2 s) are stored.
 - **Cutting styles.** `beats.song_cuts` walks the beats from the first one:
@@ -71,33 +99,38 @@ instead of failing the whole transcription (renders benefit too).
   The factor is reported (`music.widened`, "widened ×N" in Cuts).
 - **Intro.** When the first beat comes later than 1.5 typical slots, the beatless intro before
   it is split evenly into slots near the median slot length (`music.intro_slots`), instead of
-  one long first slot.
+  one long first slot. A gap between beats, or a beatless outro after the last beat, longer than
+  2 typical slots is split the same way (`music.intro_slots` counts only the intro's).
 - **No clear beat.** A song without clear beats cuts on a fixed grid: the style's beats (1, 2 or
   4; strong 4, energy 2) at the estimated tempo when its pulse strength is at least 0.3, else
   every 1.0 s. Cuts shows "No clear beat: cutting every X s" (`music.fallback_seconds`). Reference
   projects never get invented beats.
-- **Output.** The song's first 120 s, or the whole song when shorter. Cuts are not snapped: they
-  are already on the song's beats (or its grid) and the song plays from 0 s.
+- **Output.** The trimmed part, else the song's first 120 s, or the whole song when shorter. Cuts
+  are not snapped: they are already on the song's beats (or its grid) and the song plays from the
+  trim start.
 - **Clips.** Dealt in turn. Each clip continues from where its last slot stopped and starts again
   from 0 when it runs out. A clip too short for a slot is skipped for that slot, and a slot no
   clip can fill stays unassigned, so the sequence is not ready until you assign it.
 - **Audio.** The `song` mode is bound to the song's SHA-256. The render reuses the reference
-  audio chain at offset 0 and times the song from its audio stream.
+  audio chain from the trim start (0 s untrimmed) and times the song from its audio stream.
+- **Preview.** Customize > Framing shows a still of a chosen slot with the saved framing (9:16),
+  without a colour recipe.
 
 ## What does not apply
 
 Song projects have no reference, so these are skipped rather than failing: the colour recipe and
 grading (renders keep the footage's colours), camera motion copying, reference caption reading
 and reference pacing. Their reads return empty states. Starting reference retrieval returns
-409 `song_project`, and one-click Generate refuses song projects for now; use Customize.
+409 `song_project`.
 
 ## Limits
 
 - Strong beats assume 4 beats to a bar; in 3/4 or with a weak kick they are every 4th beat at the
   loudest phase, not true downbeats.
 - Match energy ranks loudness within the song; an evenly loud song is all one third.
-- A gap inside the song where the detector drops unclear beats still makes one long slot, and a
-  long beatless outro is not split.
+- Long gaps and outros are split evenly, not on any musical event inside them.
+- The trim is picked with sliders and a play button, not a waveform; subtitles are read again
+  after a trim change rather than shifted.
 - Beats found before cutting styles must be found again (the button says so) for the strong and
   energy styles; every-N styles keep working.
 - Clip choice is round-robin, not matched to the music.

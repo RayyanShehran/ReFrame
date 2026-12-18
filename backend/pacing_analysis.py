@@ -207,8 +207,9 @@ def merged_cuts(scdet_cuts, detected_frames, duration):
     return sorted(set(scdet_cuts) | set(added))
 
 
-def reference_audio(np, path, directory, deadline, *, limit=120.1):
-    """Mono float samples at beats.SR of the first 120 s of the first audio stream, or None."""
+def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, seconds=120):
+    """Mono float samples at beats.SR of the first audio stream's `seconds` from `start` (the
+    first 120 s by default), or None."""
     import video_render as render  # The renderer imports modules that import this one.
 
     _, audio, _ = render.probe(path, directory, deadline, limit=limit)
@@ -222,12 +223,13 @@ def reference_audio(np, path, directory, deadline, *, limit=120.1):
             "-nostdin",
             "-protocol_whitelist",
             "file",
+            *(["-ss", f"{start:.3f}"] if start else []),
             "-i",
             str(path),
             "-map",
             f"0:{audio['index']}",
             "-t",
-            "120",
+            f"{seconds:g}",
             "-ac",
             "1",
             "-ar",

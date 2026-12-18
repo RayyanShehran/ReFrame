@@ -25,7 +25,9 @@ import projects
 import reference_engine as engine
 import reference_jobs as jobs
 import sequence
+import songs
 import transcribe_local
+import transcription
 import video_render as render
 import visual_matching
 from clips import finish_thread
@@ -40,6 +42,8 @@ STAGES = (
     "Recreating captions",
     "Rendering",
 )
+# A song project's stages: its beats, slots, lyrics (optional) and the render.
+SONG_STAGES = ("Finding the beats", "Choosing your clips", "Reading lyrics", "Rendering")
 REVISION_TABLES = (
     "sequences",
     "grading_settings",
@@ -568,19 +572,21 @@ def snapshot(project_id, stop=None, deadline=None):
     current = projects.get_project(project_id)
     if current.status != "active":
         raise ReferenceError(409, "project_deleting", "Project deletion is in progress.")
+    song = None
     if current.kind == "song":
-        raise ReferenceError(
-            409, "song_project", "Generate video is not available for song projects yet."
-        )
+        saved = songs.read(project_id)
+        if saved.status != "ready":
+            raise ReferenceError(409, "song_required", "Add your song before generating.")
+        song = songs.identity(saved.song).model_dump(mode="json")
     clips = {}
     for clip in clip_library.read(project_id).clips:
         _, valid = clip_library.source(project_id, clip.id, stop=stop, deadline=deadline)
         clips[str(valid.id)] = valid.sha256
     if not clips:
         raise ReferenceError(409, "footage_required", "Upload footage before generating.")
-    reference = jobs.get_operation(project_id)
+    reference = jobs.get_operation(project_id) if not song else None
     binding = None
-    if reference.status == "ready":
+    if reference and reference.status == "ready":
         source = color.source(project_id, stop, deadline)
         binding = {
             "operation_id": source["reference_operation_id"],
@@ -599,6 +605,8 @@ def snapshot(project_id, stop=None, deadline=None):
             )
             for table in REVISION_TABLES
         }
+    if song:  # The song (and its trim) in place of a reference.
+        return {"song": song, "clips": clips, "revisions": revisions}
     return {
         "reference_url": current.reference.canonical_url,
         "reference": binding,
@@ -691,7 +699,7 @@ def begin_operation(project_id, request):
         revision=prior.revision + 1,
         operation_id=str(uuid.uuid4()),
         status="running",
-        stage=STAGES[0],
+        stage=SONG_STAGES[0] if "song" in bound else STAGES[0],
         options=request,
         completed=completed,
         notices=prior.notices if completed else [],
@@ -866,9 +874,102 @@ async def worker(project_id, operation_id, data, stop):
             f"({time.monotonic() - began:.1f} s)."
         )
 
+    async def render_and_finish(saved_sequence):
+        current = captions.read(project_id).track
+        await job(
+            render,
+            "render",
+            0,
+            None,
+            audio_settings.read(project_id).settings.revision,
+            current.revision,
+            framing.read(project_id).settings.revision,
+            saved_sequence.revision,
+            grading.read_settings(project_id).revision,
+            camera_motion.read(project_id).settings.revision,
+        )
+        output = render.get_operation(project_id).output
+        operation.output_id = str(output.output_id)
+        operation.status = "ready"
+        operation.notices = list(dict.fromkeys(operation.notices))[:30]
+        async with projects.operation_lock:
+            await owned(guard, stop, project_id, operation_id, bound, stop, deadline)
+            await finish_thread(persist, project_id, operation, bound)
+
+    async def read_lyrics():
+        """Subtitles from the song when the local model is set up; otherwise a plain notice."""
+        if operation.options.captions == "off":
+            operation.notices.append("Subtitles are off for this video.")
+            return await locked(subtitles_off, project_id)
+        if not transcribe_local.model_ready():
+            operation.notices.append(
+                f"Subtitles were skipped: the local lyrics reader is not set up. To add it, "
+                f"{transcribe_local.SETUP}"
+            )
+            return await locked(subtitles_off, project_id)
+        current = transcription.get_operation(project_id)
+        replace = current.status == "ready" and (
+            current.stale or current.proposal.requested_language != "auto"
+        )
+        try:
+            read = await job(
+                transcription, "transcription", transcription.GenerateRequest(replace=replace)
+            )
+        except engine.RetrievalFailure as error:
+            if not error.cleanup_safe:
+                raise
+            operation.notices.append(f"Subtitles were skipped: {error.message}")
+            return await locked(subtitles_off, project_id)
+        if not read.proposal.cues:
+            operation.notices.append(
+                "No lyrics were heard in the song, so no subtitles were added."
+            )
+            return await locked(subtitles_off, project_id)
+        await locked(save_lyrics, project_id, read, advance="captions")
+        operation.notices.append(
+            f"Subtitles: {len(read.proposal.cues)} "
+            f"{'line' if len(read.proposal.cues) == 1 else 'lines'} read from the song. "
+            "Check them in Customize, or paste the lyrics there."
+        )
+
+    async def song_steps():
+        await job(songs, "song")
+        await stage(SONG_STAGES[1])
+        if "sequence" not in operation.completed:
+            current = sequence.read(project_id)
+            await locked(
+                sequence.generate,
+                project_id,
+                sequence.Generate(
+                    expected_revision=current.sequence.revision if current.sequence else 0,
+                    replace=bool(current.sequence),
+                ),
+                advance="sequence",
+            )
+        saved_sequence = sequence.read(project_id).sequence
+        await locked(song_framing, project_id)
+        if "audio" not in operation.completed:
+            previous = audio_settings.read(project_id).settings
+            await locked(
+                audio_settings.save,
+                project_id,
+                audio_settings.SaveRequest(
+                    expected_revision=previous.revision, mode="song", refresh_sources=True
+                ),
+                advance="audio",
+            )
+        await stage(SONG_STAGES[2])
+        if "captions" not in operation.completed:
+            await read_lyrics()
+        await stage(SONG_STAGES[3])
+        await render_and_finish(saved_sequence)
+
     failure = None
     safe = True
     try:
+        if "song" in bound:
+            await song_steps()
+            return
         # Setup is checked before retrieval or expensive analysis; no downloads here.
         if (
             operation.options.matching_mode == "subject_aware"
@@ -1006,26 +1107,7 @@ async def worker(project_id, operation_id, data, stop):
                 advance="captions",
             )
         await stage(STAGES[4])
-        current = captions.read(project_id).track
-        await job(
-            render,
-            "render",
-            0,
-            None,
-            audio_settings.read(project_id).settings.revision,
-            current.revision,
-            framing.read(project_id).settings.revision,
-            saved_sequence.revision,
-            grading.read_settings(project_id).revision,
-            camera_motion.read(project_id).settings.revision,
-        )
-        output = render.get_operation(project_id).output
-        operation.output_id = str(output.output_id)
-        operation.status = "ready"
-        operation.notices = list(dict.fromkeys(operation.notices))[:30]
-        async with projects.operation_lock:
-            await owned(guard, stop, project_id, operation_id, bound, stop, deadline)
-            await finish_thread(persist, project_id, operation, bound)
+        await render_and_finish(saved_sequence)
     except engine.ProcessCleanupError:
         safe = False
         failure = (
@@ -1054,6 +1136,64 @@ async def worker(project_id, operation_id, data, stop):
             operation.status = "failed"
             operation.failure_code, operation.message = failure
             await finish_thread(persist, project_id, operation, bound, safe)
+
+
+def song_framing(project_id):
+    """A song video is 9:16 unless framing was chosen: TikTok's shape, the clips filling it."""
+    if framing.read(project_id).settings.revision == 0:
+        framing.save(
+            project_id, framing.SaveRequest(expected_revision=0, format="portrait", fit="fill")
+        )
+
+
+def subtitles_off(project_id):
+    """Turn off subtitles left on earlier slots (keeping their style), as reference generation does
+    when it adds no captions; otherwise they would block the render as stale."""
+    previous = captions.read(project_id).track
+    if not previous or not previous.enabled:
+        return None
+    return captions.save(
+        project_id,
+        captions.SaveRequest(
+            expected_revision=previous.revision,
+            mode="sequence",
+            expected_sequence_revision=sequence.read(project_id).sequence.revision,
+            confirm_rebind=True,
+            enabled=False,
+            cues=[],
+            style=previous.style,
+            animation=previous.animation,
+        ),
+    )
+
+
+def save_lyrics(project_id, read):
+    """Save the song's heard lyrics as the subtitles on the current slots, keeping the style."""
+    previous = captions.read(project_id).track
+    applied = transcription.apply(
+        project_id,
+        transcription.ApplyRequest(
+            operation_id=read.operation_id,
+            expected_caption_revision=previous.revision,
+            replace=True,
+            cues=read.proposal.cues,
+        ),
+    )
+    return captions.save(
+        project_id,
+        captions.SaveRequest(
+            expected_revision=previous.revision,
+            mode="sequence",
+            expected_sequence_revision=applied.timeline.sequence_revision,
+            confirm_rebind=True,
+            enabled=True,
+            cues=applied.cues,
+            style=previous.style,
+            animation=previous.animation,
+            provenance="automatic_transcription",
+            automatic_proposal_id=applied.automatic_proposal_id,
+        ),
+    )
 
 
 def staging(operation_id):

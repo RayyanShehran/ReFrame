@@ -274,6 +274,9 @@ def get_operation(project_id, require_active=False, *, component=None, stop=None
                     409, "algorithm_changed", "The analysis algorithm changed. Analyze again."
                 )
             blueprint = module.Blueprint.model_validate_json(row["blueprint"])
+            # Songs: same file, different trim. Only modules defining TRIM_CHANGED opt in.
+            if blueprint.source != current["identity"] and getattr(module, "TRIM_CHANGED", None):
+                raise ReferenceError(409, "trim_changed", module.TRIM_CHANGED)
             if (
                 blueprint.source != current["identity"]
                 or blueprint.algorithm_version != module.ALGORITHM

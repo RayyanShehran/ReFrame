@@ -14,7 +14,8 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from fastapi.responses import FileResponse
+from pydantic import Field, model_serializer, model_validator
 
 import beats
 import clips
@@ -29,9 +30,16 @@ ALGORITHM = "song-beats-v1"
 TABLE = "song_operations"
 STAGING = "song-staging"
 TOTAL_SECONDS = 120
-MAX_SECONDS = 600  # A song may run past the 120 s output; only its first 120 s are used.
+MAX_SECONDS = 600  # A song may run past the 120 s output; only a 120 s window of it is used.
+WINDOW_SECONDS = 120  # The longest part of a song a video uses: its first 120 s unless trimmed.
+# Song heard around a trim when finding its beats: one 10 s excerpt rarely reaches the detector's
+# clarity on its own (fk90's 5-15 s scores 0.49 against 0.5), so beats come from a wider stretch.
+CONTEXT_SECONDS = 10
+TRIM_CHANGED = "The part of the song changed. Find the beats again."
+MIN_TRIM_SECONDS = 1
 # Upload extension -> the FFprobe format name its container must report.
 FORMATS = {".mp3": "mp3", ".wav": "wav", ".m4a": "mov", ".aac": "aac"}
+MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac"}
 UNSUPPORTED = "Choose an MP3, WAV, M4A or AAC audio file."
 Sha256 = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -41,6 +49,9 @@ class SongDetails(color.Schema):
     size_bytes: int = Field(gt=0)
     duration_seconds: float = Field(gt=0, le=MAX_SECONDS, allow_inf_nan=False)
     audio_codec: str
+    # The chosen part of the song (seconds); unset, its first 120 s. A new song clears it.
+    trim_start_seconds: float | None = Field(default=None, ge=0, le=MAX_SECONDS)
+    trim_end_seconds: float | None = Field(default=None, gt=0, le=MAX_SECONDS)
 
 
 class Song(SongDetails):
@@ -54,7 +65,45 @@ class Result(color.Schema):
 
 
 class Identity(color.Schema):
+    """The song and the part of it used. Untrimmed songs carry only the hash, as before trims."""
+
     media_sha256: str = Sha256
+    start_seconds: float | None = Field(default=None, ge=0, le=MAX_SECONDS)
+    end_seconds: float | None = Field(default=None, gt=0, le=MAX_SECONDS)
+
+    @model_serializer(mode="wrap")
+    def untrimmed(self, handler):
+        data = handler(self)
+        for key in ("start_seconds", "end_seconds"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class TrimRequest(color.Schema):
+    """Use `start_seconds`-`end_seconds` of the current song; both null: its first 120 s."""
+
+    expected_sha256: str = Sha256
+    start_seconds: float | None = Field(default=None, ge=0, le=MAX_SECONDS, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0, le=MAX_SECONDS, allow_inf_nan=False)
+
+
+def window(song):
+    """(start, end) seconds of the song a video uses."""
+    if song.trim_start_seconds is not None and song.trim_end_seconds is not None:
+        return song.trim_start_seconds, song.trim_end_seconds
+    return 0.0, min(song.duration_seconds, WINDOW_SECONDS)
+
+
+def identity(song):
+    """The binding for `song` (a ready `Song`): its hash, plus its trim when one is set."""
+    if song.trim_start_seconds is None:
+        return Identity(media_sha256=song.sha256)
+    return Identity(
+        media_sha256=song.sha256,
+        start_seconds=song.trim_start_seconds,
+        end_seconds=song.trim_end_seconds,
+    )
 
 
 class Features(color.Schema):
@@ -164,6 +213,65 @@ def read(project_id):
     if not path.is_file() or path.stat().st_size != details.size_bytes:
         return Result(status="unavailable")
     return Result(status="ready", song=details)
+
+
+def trim(project_id, request):
+    """Save the part of the song to use. Beats, slots, audio and lyrics bound to the old part go
+    stale through the song's identity, so they are found and rebuilt again explicitly."""
+    projects.identifier(project_id)
+    with projects.database() as connection:
+        project, song = row(connection, project_id)
+        if project["status"] != "active":
+            raise ReferenceError(409, "project_deleting", "Retry deleting this project first.")
+        if not song or song["state"] != "ready":
+            raise ReferenceError(409, "song_required", "Upload a song first.")
+        if song["sha256"] != request.expected_sha256:
+            raise ReferenceError(409, "song_changed", "The song changed. Reload it, then trim.")
+        details = SongDetails.model_validate_json(song["metadata"])
+        start, end = request.start_seconds, request.end_seconds
+        if (start is None) != (end is None):
+            raise ReferenceError(422, "invalid_trim", "Choose both a start and an end.")
+        if start is not None:
+            start, end = round(start, 3), round(end, 3)
+            if end > details.duration_seconds + 0.001 or end - start < MIN_TRIM_SECONDS:
+                raise ReferenceError(
+                    422, "invalid_trim", "Choose an end after the start, within the song."
+                )
+            if end - start > WINDOW_SECONDS + 0.001:
+                raise ReferenceError(422, "invalid_trim", "Choose at most 120 s of the song.")
+            end = min(end, details.duration_seconds)
+        details.trim_start_seconds, details.trim_end_seconds = start, end
+        connection.execute(
+            "UPDATE songs SET metadata=? WHERE project_id=?",
+            (details.model_dump_json(), project_id),
+        )
+        connection.execute(
+            "UPDATE projects SET updated_at=? WHERE id=?", (projects.now(), project_id)
+        )
+    return read(project_id)
+
+
+def playable(project_id):
+    """The ready song's path for playback (size-checked by `read`; not rehashed per request)."""
+    if read(project_id).status != "ready":
+        raise ReferenceError(404, "song_not_found", "This project has no playable song.")
+    with projects.database() as connection:
+        _, song = row(connection, project_id)
+    return projects.media_path(project_id, song["filename"])
+
+
+class AudioResponse(FileResponse):
+    def __init__(self, project_id):
+        self.project_id = projects.identifier(project_id)
+        super().__init__("", media_type="audio/mpeg")
+
+    async def __call__(self, scope, receive, send):
+        async with projects.operation_lock:
+            self.path = await projects.storage_call(playable, self.project_id)
+            self.media_type = MEDIA_TYPES.get(self.path.suffix.lower(), "audio/mpeg")
+            self.headers["content-type"] = self.media_type
+            self.headers["Cache-Control"] = "no-store"
+            await super().__call__(scope, receive, send)
 
 
 def begin(project_id):
@@ -292,7 +400,9 @@ def source(project_id, stop=None, deadline=None):
     return {
         "path": path,
         "reference_operation_id": result.song.sha256,  # The lifecycle's source-generation token.
-        "identity": Identity(media_sha256=result.song.sha256),
+        "identity": identity(result.song),
+        "window": window(result.song),
+        "duration": result.song.duration_seconds,
     }
 
 
@@ -309,20 +419,40 @@ def pipeline(current_source, directory, stop, deadline):
                 "numpy_unavailable", "Finding beats needs the optional visual extra (NumPy)."
             )
         path = current_source["path"]
+        start, end = current_source["window"]
+        identity = current_source["identity"]
+        # Untrimmed songs decode exactly their window, as before; a trim adds context both sides.
+        trimmed = identity.start_seconds is not None
+        lead = min(start, CONTEXT_SECONDS) if trimmed else 0.0
+        stop_at = min(current_source["duration"], end + CONTEXT_SECONDS) if trimmed else end
         samples = pacing_analysis.reference_audio(
-            np, path, directory, deadline, limit=MAX_SECONDS + 0.1
+            np,
+            path,
+            directory,
+            deadline,
+            limit=MAX_SECONDS + 0.1,
+            start=start - lead,
+            seconds=stop_at - start + lead,
         )
         if samples is None or not len(samples):
             raise engine.RetrievalFailure("audio_unavailable", "The song has no readable audio.")
         rhythm = beats.analyze(np, samples)
         accent, energy = beats.beat_features(np, samples, rhythm.beats)
-        identity = current_source["identity"]
+        if trimmed:
+            keep = [i for i, t in enumerate(rhythm.beats) if lead <= t < lead + end - start]
+            rhythm = rhythm.model_copy(
+                update={
+                    "beats": [round(rhythm.beats[i] - lead, 4) for i in keep],
+                    "clear": rhythm.clear and bool(keep),
+                }
+            )
+            accent, energy = [accent[i] for i in keep], [energy[i] for i in keep]
         if color.digest(path, stop, deadline, max_bytes=clips.MAX_FILE) != identity.media_sha256:
             raise ReferenceError(409, "source_changed", "The song changed during analysis.")
         return current_source, Blueprint(
             analyzed_at=projects.now(),
             source=identity,
-            analyzed_seconds=len(samples) / beats.SR,
+            analyzed_seconds=min(len(samples) / beats.SR - lead, end - start),
             rhythm=rhythm,
             features=Features(accent=accent, energy=energy),
         )

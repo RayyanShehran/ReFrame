@@ -146,11 +146,16 @@ def binding(project_id, timeline, stop=None, deadline=None):
 
 
 def song_source(project_id, stop=None, deadline=None):
-    """The song file and its output length: the part a song project's video plays."""
+    """The song file, where its used part starts and that part's length: what the video plays."""
     current = songs.source(project_id, stop, deadline)
-    song = songs.read(project_id).song
-    frames = min(edit_plan.frames(song.duration_seconds, ROUND_FLOOR), 3600)
-    return {"path": current["path"], "song": current["identity"], "duration": frames / 30}
+    start, end = current["window"]
+    frames = min(edit_plan.frames(end - start, ROUND_FLOOR), 3600)
+    return {
+        "path": current["path"],
+        "song": current["identity"],
+        "offset": start,
+        "duration": frames / 30,
+    }
 
 
 def source(project_id, stop=None, deadline=None):
@@ -216,6 +221,8 @@ def get_operation(project_id, require_active=False):
         current = songs.read(project_id)
         if not current.song or current.song.sha256 != proposal.song.media_sha256:
             stale, message = True, "The song changed. Read the lyrics from the song again."
+        elif songs.identity(current.song) != proposal.song:
+            stale, message = True, "The song's trim changed. Read the lyrics again."
     elif proposal:
         try:
             if binding(project_id, proposal.binding.timeline) != proposal.binding:
@@ -282,6 +289,7 @@ def song_pipeline(value, directory, stop, deadline):
         stop,
         deadline,
         audio_only=True,
+        offset=value["offset"],
     )
     return value, Proposal(
         versions=versions,
@@ -329,7 +337,7 @@ def commit(project_id, operation_id, value, proposal, stop, deadline):
         current = songs.read(project_id).song
         changed = (
             not current
-            or current.sha256 != proposal.song.media_sha256
+            or songs.identity(current) != proposal.song
             or color.digest(value["path"], stop, deadline, max_bytes=songs.clips.MAX_FILE)
             != proposal.song.media_sha256
         )

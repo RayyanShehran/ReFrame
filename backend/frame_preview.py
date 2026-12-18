@@ -372,7 +372,9 @@ def generate_graded(project_id, request):
             clip_id = UUID(footage.source(project_id, deadline=deadline)["identity"].clip_id[5:37])
         source_path, clip = clip_library.source(project_id, clip_id, deadline=deadline)
         bound = grading.snapshot(project_id, [clip_id], [slot] if slot else [], deadline=deadline)
-        saved = recipe.read(project_id) if selected_settings.mode == "basic" else None
+        # A song project has no color recipe (as in its renders): Basic previews it unadjusted.
+        basic = selected_settings.mode == "basic" and not projects.is_song(project_id)
+        saved = recipe.read(project_id) if basic else None
         if saved and (
             saved.status != "ready" or saved.recipe.revision != request.expected_recipe_revision
         ):
@@ -397,6 +399,8 @@ def generate_graded(project_id, request):
         grade_filter = (
             render.color_filter(saved.effective)
             if saved
+            else "null"
+            if selected_settings.mode == "basic"  # Only a song is Basic without a recipe.
             else grading.filter_for(bound, clip_id, directory, slot)
         )
         prefix = (

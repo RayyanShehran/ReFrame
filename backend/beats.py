@@ -274,6 +274,7 @@ DEFAULT_SPACING = 1.0  # Seconds: 2 beats at 120 BPM.
 FALLBACK_BEATS = {"every_1": 1, "every_2": 2, "every_4": 4, "strong": 4, "energy": 2}
 ENERGY_STEPS = (4, 2, 1)  # Beats per cut in the quietest, middle and loudest third of the song.
 INTRO_SPLIT = 1.5  # An intro longer than 1.5 typical slots is split into slots of that length.
+GAP_SPLIT = 2.0  # So is a beatless stretch or outro over 2 (shorter is a missed beat or two).
 ENERGY_SECONDS = 2.0  # Loudness is the RMS over +-2 s: the section, not a single hit.
 
 
@@ -335,8 +336,9 @@ def style_cuts(times, steps, total_frames, min_frames=MIN_SLOT_FRAMES, intro=Tru
 
     From the first candidate, each cut moves on by its step (times `widen`). A cut closer than
     `min_frames` to the previous cut or to the end is dropped. An intro before the first cut that
-    is longer than 1.5 typical slots is split evenly into slots near the median slot length.
-    While that leaves more than 60 slots, `widen` doubles."""
+    is longer than 1.5 typical slots is split evenly into slots near the median slot length, and
+    so is a stretch over 2 typical slots between candidates or after the last one. While that
+    leaves more than 60 slots, `widen` doubles."""
     frames = [math.floor(t * 30 + 0.5) for t in times]
     widen = 1
     while True:
@@ -346,17 +348,33 @@ def style_cuts(times, steps, total_frames, min_frames=MIN_SLOT_FRAMES, intro=Tru
             if frames[i] - previous >= min_frames and total_frames - frames[i] >= min_frames:
                 cuts.append(frames[i])
             i += steps[i] * widen
-        added = []
-        # Only a late first beat makes an intro; a first slot long by the style's step is not one.
-        if intro and len(cuts) >= 2 and cuts[0] == frames[0]:
+        added, filled = [], []
+        if intro and len(cuts) >= 2:
             gaps = sorted(b - a for a, b in zip(cuts, cuts[1:]))
             typical = gaps[len(gaps) // 2]
-            if cuts[0] > INTRO_SPLIT * typical:
-                pieces = max(1, min(round(cuts[0] / typical), cuts[0] // min_frames))
-                added = [cuts[0] * k // pieces for k in range(1, pieces)]
-        if len(cuts) + len(added) < MAX_SLOTS:
-            return added + cuts, widen, len(added)
+            # Only a late first beat makes an intro; a first slot long by the style's step is not.
+            if cuts[0] == frames[0] and cuts[0] > INTRO_SPLIT * typical:
+                added = split(0, cuts[0], typical, min_frames)
+            # Beatless stretches between beats, and after the last one, split the same way.
+            ends = [f for f in frames if f < total_frames] + [total_frames]
+            for start, end in zip(ends, ends[1:]):
+                if end - start > GAP_SPLIT * typical:
+                    filled += split(start, end, typical, min_frames)
+        if len(cuts) + len(added) + len(filled) < MAX_SLOTS:
+            merged = []
+            for cut in sorted(set(added + cuts + filled)):
+                if cut - (merged[-1] if merged else 0) >= min_frames and (
+                    total_frames - cut >= min_frames
+                ):
+                    merged.append(cut)
+            return merged, widen, len(added)
         widen *= 2
+
+
+def split(start, end, typical, min_frames):
+    """Cuts inside (start, end) frames that split it into even slots near `typical` frames."""
+    pieces = max(1, min(round((end - start) / typical), (end - start) // min_frames))
+    return [start + (end - start) * k // pieces for k in range(1, pieces)]
 
 
 def fallback_spacing(rhythm, style):
