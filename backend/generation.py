@@ -927,7 +927,8 @@ async def worker(project_id, operation_id, data, stop):
             return
         await locked(save_lyrics, project_id, read, advance="captions")
         operation.notices.append(
-            f"Subtitles: {len(read.proposal.cues)} lines read from the song. "
+            f"Subtitles: {len(read.proposal.cues)} "
+            f"{'line' if len(read.proposal.cues) == 1 else 'lines'} read from the song. "
             "Check them in Customize, or paste the lyrics there."
         )
 

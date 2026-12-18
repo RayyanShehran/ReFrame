@@ -82,7 +82,7 @@ def test_one_click_generate_reads_the_lyrics_into_subtitles_when_the_model_is_se
     assert client.post(url, json={"captions": "output_audio"}).status_code == 202
     done = wait(client, url, timeout=180)
     assert done["status"] == "ready", done
-    assert any("1 lines read from the song" in note for note in done["notices"])
+    assert any("Subtitles: 1 line read from the song." in note for note in done["notices"])
     track = client.get(f"/api/projects/{pid}/captions").json()["track"]
     assert track["enabled"] and track["provenance"] == "automatic_transcription"
     assert [(c["start"], c["end"], c["text"]) for c in track["cues"]] == [
