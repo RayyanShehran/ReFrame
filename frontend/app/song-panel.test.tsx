@@ -63,7 +63,7 @@ it("names the first section Song and leaves Color out for a song project", () =>
   expect(within(rail).queryByRole("button", { name: "Captions" })).not.toBeInTheDocument();
 });
 
-it("creates a song project with its song and clips, then opens Customize without one-click Generate", async () => {
+it("creates a song project with its song and clips, then opens Customize (Generate is offered too)", async () => {
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:fixture"), revokeObjectURL: vi.fn() }));
   const library = { clips: [{ id: pid, name: "Clip", primary: true, available: true, sha256: "a".repeat(64), metadata: { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" } }], total_bytes: 1000, max_clips: 10, max_bytes: 500 * 1024 * 1024 };
   let uploaded = false;
@@ -87,7 +87,7 @@ it("creates a song project with its song and clips, then opens Customize without
   fireEvent.click(screen.getByRole("radio", { name: "A song" }));
   expect(screen.queryByLabelText("TikTok reference link")).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Audio and captions" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Generate video" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Generate video" })).toBeDisabled();
   const create = screen.getByRole("button", { name: "Create and customize" });
   expect(create).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Your song"), { target: { files: [new File(["x"], "song.m4a")] } });
@@ -169,4 +169,74 @@ it("says every beat, not every 1 beats", async () => {
     : ok({ status: "incomplete", message: null, sequence: { schema_version: 2, revision: 1, slots: [slot], output_frames: 30, music: { style: "every_1", every_beats: 1, widened: 1, intro_slots: 0, fallback_seconds: null } } })));
   render(<SequenceEditor projectId={pid} onState={() => {}} song />);
   expect(await screen.findByText("Cut spacing: every beat")).toBeInTheDocument();
+});
+
+it("trims the song to a part of at most 120 s, warns what resets, and saves it", async () => {
+  const long = { ...song, duration_seconds: 200 };
+  let saved: unknown = { status: "ready", song: long };
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/song/trim")) {
+      const body = JSON.parse(options.body as string); bodies.push(body);
+      saved = { status: "ready", song: { ...long, trim_start_seconds: body.start_seconds, trim_end_seconds: body.end_seconds } };
+      return ok(saved);
+    }
+    if (url.endsWith("/song")) return ok(saved);
+    return ok(rhythm(true));
+  }));
+  const onChange = vi.fn();
+  render(<SongPanel projectId={pid} onChange={onChange} />);
+  expect(await screen.findByText(/using 0\.0 s–120\.0 s/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use this part" })).toBeDisabled();
+  const start = screen.getByLabelText(/^Start/), end = screen.getByLabelText(/^End/);
+  fireEvent.change(end, { target: { value: "190" } });  // 120 s at most: the start follows.
+  expect(screen.getByLabelText(/^Start · 70\.0 s/)).toBeInTheDocument();
+  fireEvent.change(start, { target: { value: "50" } });
+  fireEvent.change(screen.getByLabelText(/^End/), { target: { value: "60" } });
+  expect(screen.getByText("10.0 s of 200.0 s · at most 120 s")).toBeInTheDocument();
+  expect(screen.getByRole("note")).toHaveTextContent("clips you assigned to slots reset, and subtitles must be read again");
+  fireEvent.click(screen.getByRole("button", { name: "Use this part" }));
+  expect(await screen.findByText(/using 50\.0 s–60\.0 s/)).toBeInTheDocument();
+  expect(bodies).toEqual([{ expected_sha256: song.sha256, start_seconds: 50, end_seconds: 60 }]);
+  expect(onChange).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Use the first 120 s" }));
+  expect(await screen.findByText(/using 0\.0 s–120\.0 s/)).toBeInTheDocument();
+  expect(bodies[1]).toEqual({ expected_sha256: song.sha256, start_seconds: null, end_seconds: null });
+});
+
+it("generates a song video in one click with the song's stages and its subtitles choice", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:fixture"), revokeObjectURL: vi.fn() }));
+  const library = { clips: [{ id: pid, name: "Clip", primary: true, available: true, sha256: "a".repeat(64), metadata: { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" } }], total_bytes: 1000, max_clips: 10, max_bytes: 500 * 1024 * 1024 };
+  let uploaded = false, generation: Record<string, unknown> = { project_id: pid, revision: 0, operation_id: null, status: "idle", stage: null, output_id: null, notices: [], options: null, message: null, failure_code: null };
+  const posts: [string, unknown][] = [];
+  class Upload {
+    upload = { onprogress: null }; status = 200; responseText = ""; onload: (() => void) | null = null; onabort = null; onerror = null; ontimeout = null; timeout = 0;
+    open() {} abort() {}
+    send() { uploaded = true; this.responseText = JSON.stringify(library); queueMicrotask(() => this.onload?.()); }
+  }
+  vi.stubGlobal("XMLHttpRequest", Upload);
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    const path = url.split("/api/projects")[1];
+    if (options.method === "POST") posts.push([path, options.body instanceof FormData ? "file" : JSON.parse(options.body as string)]);
+    if (path.endsWith("/clips")) return ok(uploaded ? library : { ...library, clips: [], total_bytes: 0 });
+    if (path.endsWith("/song")) return ok({ status: "ready", song });
+    if (path.endsWith("/generation") && options.method === "POST") { generation = { ...generation, revision: 1, operation_id: "op", status: "running", stage: "Reading lyrics" }; return ok(generation); }
+    if (path.endsWith("/generation")) return ok(generation);
+    if (path.endsWith("/render")) return ok({ output: null });
+    if (options.method === "POST") return ok({ id: pid, name: "My song video", kind: "song", reference: null });
+    return ok([]);
+  }));
+  render(<AutomaticMaker />);
+  fireEvent.click(await screen.findByRole("radio", { name: "A song" }));
+  expect(screen.getByLabelText("Subtitles")).toHaveValue("output_audio");
+  expect(screen.getByText(/Select several MP4 or MOV files.*then choose Generate video/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Your song"), { target: { files: [new File(["x"], "song.m4a")] } });
+  fireEvent.change(screen.getByLabelText("Choose your clips"), { target: { files: [new File(["x"], "clip.mp4")] } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
+  const progress = await screen.findByRole("status", { name: "Generation progress" });
+  expect(within(progress).getByText("Reading lyrics")).toBeInTheDocument();
+  expect(within(progress).getByText("Finding the beats")).toBeInTheDocument();
+  expect(posts.map(([path]) => path)).toEqual(["", `/${pid}/song`, `/${pid}/generation`]);
+  expect(posts[0][1]).toEqual({ name: "My song video", kind: "song" });
+  expect(posts[2][1]).toEqual(expect.objectContaining({ captions: "output_audio", expected_revision: 0 }));
 });
