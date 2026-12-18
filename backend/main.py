@@ -503,6 +503,12 @@ async def apply_transcription(project_id: str, request: transcription.ApplyReque
         return await projects.storage_call(transcription.apply, project_id, request)
 
 
+@app.post("/api/projects/{project_id}/transcription/lyrics", response_model=transcription.Operation)
+async def retime_lyrics(project_id: str, request: transcription.LyricsRequest):
+    async with projects.operation_lock:
+        return await projects.storage_call(transcription.lyrics, project_id, request)
+
+
 @app.delete("/api/projects/{project_id}/transcription", response_model=transcription.Operation)
 async def discard_transcription(project_id: str):
     async with projects.operation_lock:
