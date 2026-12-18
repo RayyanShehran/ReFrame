@@ -3,7 +3,7 @@
 import json
 import uuid
 from decimal import ROUND_FLOOR
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -20,8 +20,11 @@ from references import ReferenceError
 # v2: slots from schema-2 pacing (every detected cut), short pieces merged, on-beat cuts snapped
 # to the output's music (docs/BEAT_SYNC.md).
 ALGORITHM = "reference-slots-30fps-v2"
-# Song projects: a cut on every 2nd beat of the song (4th or 8th when that exceeds 60 slots).
-SONG_ALGORITHM = "song-beats-30fps-v1"
+# Song projects: cuts on the song's beats in a cutting style, widened past 60 slots, with a
+# split intro and a fixed grid for songs without a clear beat (v1: every 2nd beat only).
+SONG_ALGORITHM = "song-beats-30fps-v2"
+Style = Literal["every_1", "every_2", "every_4", "strong", "energy"]
+MinShot = Annotated[int, Field(ge=beats.MIN_SLOT_FRAMES, le=90, strict=True)]
 
 
 class Music(color.Schema):
@@ -31,7 +34,13 @@ class Music(color.Schema):
     offset_seconds: float = Field(ge=0, le=120, allow_inf_nan=False)
     clear_beats: bool
     moved_cuts: int = Field(ge=0, le=60, strict=True)
-    every_beats: int | None = Field(default=None, ge=1, le=1000, strict=True)  # Song slots only.
+    # Song slots only. `every_beats` is the beats per cut of an every-N style after widening.
+    every_beats: int | None = Field(default=None, ge=1, le=1000, strict=True)
+    style: Style | None = None  # None in v1 song sequences, which cut every 2nd beat.
+    min_shot_frames: MinShot | None = None
+    widened: int | None = Field(default=None, ge=1, le=1000, strict=True)  # Steps doubled by.
+    intro_slots: int | None = Field(default=None, ge=0, le=60, strict=True)  # Split from intro.
+    fallback_seconds: float | None = Field(default=None, gt=0, le=60, allow_inf_nan=False)
 
 
 class Assignment(color.Schema):
@@ -75,7 +84,10 @@ class Slot(Assignment):
 class Sequence(color.Schema):
     schema_version: Literal[1, 2] = 2
     algorithm_version: Literal[
-        "reference-slots-30fps-v1", "reference-slots-30fps-v2", "song-beats-30fps-v1"
+        "reference-slots-30fps-v1",
+        "reference-slots-30fps-v2",
+        "song-beats-30fps-v1",
+        "song-beats-30fps-v2",
     ] = ALGORITHM
     revision: int = Field(ge=1, strict=True)
     # Reference projects follow the reference's pacing; song projects the song's beats.
@@ -114,6 +126,9 @@ class Generate(color.Schema):
     replace: bool = False
     # Generation's requested audio, which it saves only after the slots; else the saved mode.
     audio_mode: Literal["original", "reference", "mix", "mute", "song"] | None = None
+    # Song projects only; omitted, the last sequence's style and minimum shot length are kept.
+    style: Style | None = None
+    min_shot_frames: MinShot | None = None
 
 
 class Save(color.Schema):
@@ -305,6 +320,8 @@ def generate(project_id, request):
         )
     if projects.is_song(project_id):
         return generate_song(project_id, request, row)
+    if request.style or request.min_shot_frames:
+        raise ReferenceError(409, "reference_project", "Cutting styles are for song projects.")
     blueprint, binding = pacing_binding(project_id)
     segments, _, _, total = edit_plan.ranges(
         [s.duration_seconds for s in blueprint.shots],
@@ -384,17 +401,22 @@ def deal(project_id, lengths):
 def generate_song(project_id, request, row):
     blueprint, binding = songs.binding(project_id)
     rhythm = blueprint.rhythm
-    if not rhythm.beats:
+    previous = Sequence.model_validate_json(row["sequence"]) if row else None
+    kept = previous.music if previous and previous.music else None
+    style = request.style or (kept and kept.style) or "every_2"
+    min_shot = request.min_shot_frames or (kept and kept.min_shot_frames) or beats.MIN_SLOT_FRAMES
+    features = blueprint.features and (blueprint.features.accent, blueprint.features.energy)
+    if style in {"strong", "energy"} and rhythm.beats and not features:
         raise ReferenceError(
-            409, "song_beats_unclear", "No clear beat was found in this song to cut to."
+            409, "rhythm_outdated", "Find the song's beats again to use this cutting style."
         )
     song = songs.read(project_id).song
     # The song is the output audio, so its first 120 s set the length and the cuts need no snap.
     total = min(edit_plan.frames(song.duration_seconds, ROUND_FLOOR), 3600)
-    cuts, every = beats.grid_cuts(rhythm.beats, 2, total)
+    cuts, widen, intro, fallback = beats.song_cuts(rhythm, total, style, min_shot, features)
+    every = int(style[6:]) * widen if style.startswith("every_") and not fallback else None
     edges = [0, *cuts, total]
     lengths = [end - start for start, end in zip(edges, edges[1:])]
-    previous = Sequence.model_validate_json(row["sequence"]) if row else None
     timestamp = projects.now()
     slots = []
     for start, length, dealt in zip(edges, lengths, deal(project_id, lengths)):
@@ -416,7 +438,16 @@ def generate_song(project_id, request, row):
         revision=request.expected_revision + 1,
         song=binding,
         music=Music(
-            mode="song", offset_seconds=0, clear_beats=rhythm.clear, moved_cuts=0, every_beats=every
+            mode="song",
+            offset_seconds=0,
+            clear_beats=rhythm.clear,
+            moved_cuts=0,
+            every_beats=every,
+            style=style,
+            min_shot_frames=min_shot,
+            widened=widen,
+            intro_slots=intro,
+            fallback_seconds=fallback,
         ),
         output_frames=total,
         slots=slots,

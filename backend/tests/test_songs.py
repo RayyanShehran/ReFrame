@@ -199,7 +199,8 @@ def test_song_project_renders_cuts_on_every_second_beat_with_the_song_audio(loca
     result = generated_sequence.json()
     sequence = result["sequence"]
     assert result["status"] == "ready", result
-    assert sequence["algorithm_version"] == "song-beats-30fps-v1"
+    assert sequence["algorithm_version"] == "song-beats-30fps-v2"
+    assert sequence["music"]["style"] == "every_2" and sequence["music"]["widened"] == 1
     assert sequence["pacing"] is None and sequence["song"]["source"]["media_sha256"]
     assert sequence["music"]["mode"] == "song" and sequence["music"]["every_beats"] == 2
     assert sequence["output_frames"] == 360
@@ -387,3 +388,103 @@ def test_replacing_a_song_keeps_the_old_one_until_the_new_one_is_valid(local, mo
     assert song["filename"] == "second.mp3" and song["sha256"] != first["sha256"]
     assert len(files()) == 1 and files() != kept  # The old file is gone once the new one is in.
     assert not list((directory / "project-staging").glob("song-*"))
+
+
+def noise_file(path, seconds=8):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg required for generated-media integration")
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"anoisesrc=d={seconds}:a=0.2:seed=7"]
+        + ["-c:a", "pcm_s16le", str(path)],
+        check=True,
+    )
+    return path
+
+
+def ready_song(client, directory, path):
+    pid = song_project(client)["id"]
+    assert upload(client, pid, path).status_code == 200
+    assert client.post(f"/api/projects/{pid}/song/rhythm").status_code == 202
+    rhythm = wait(client, f"/api/projects/{pid}/song/rhythm")
+    assert rhythm["status"] == "ready", rhythm
+    return pid, rhythm["blueprint"]
+
+
+def regenerate(client, pid, **body):
+    current = client.get(f"/api/projects/{pid}/sequence").json()
+    revision = current["sequence"]["revision"] if current["sequence"] else 0
+    return client.post(
+        f"/api/projects/{pid}/sequence/generate",
+        json={"expected_revision": revision, "replace": True, **body},
+    )
+
+
+def test_cutting_styles_through_the_api_are_kept_per_project(local, monkeypatch):
+    pytest.importorskip("numpy")
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid, blueprint = ready_song(client, directory, song_file(directory / "song.wav"))
+    count = len(blueprint["rhythm"]["beats"])
+    assert len(blueprint["features"]["accent"]) == len(blueprint["features"]["energy"]) == count
+
+    def cuts(response):
+        assert response.status_code == 200, response.text
+        sequence = response.json()["sequence"]
+        return [s["output_start_frame"] for s in sequence["slots"][1:]], sequence["music"]
+
+    four, music = cuts(regenerate(client, pid, style="every_4", min_shot_frames=10))
+    assert music["every_beats"] == 4 and music["min_shot_frames"] == 10
+    assert all(abs(b - a - 60) <= 1 for a, b in zip(four, four[1:])), four
+    again, music = cuts(regenerate(client, pid))  # Omitted: the project's style is kept.
+    assert again == four and music["style"] == "every_4" and music["min_shot_frames"] == 10
+    one, _ = cuts(regenerate(client, pid, style="every_1"))
+    assert len(one) > 3 * len(four)
+    strong, music = cuts(regenerate(client, pid, style="strong"))
+    assert music["style"] == "strong" and music["every_beats"] is None
+    assert all(abs(b - a - 60) <= 1 for a, b in zip(strong, strong[1:])), strong
+    energy, music = cuts(regenerate(client, pid, style="energy"))
+    assert music["style"] == "energy" and energy
+
+    reference = create(client)["id"]
+    refused = client.post(
+        f"/api/projects/{reference}/sequence/generate",
+        json={"expected_revision": 0, "style": "every_1"},
+    )
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "reference_project"
+
+
+def test_beats_found_before_cutting_styles_are_found_again_for_strong_and_energy(
+    local, monkeypatch
+):
+    pytest.importorskip("numpy")
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid, _ = ready_song(client, directory, song_file(directory / "song.wav", seconds=6))
+    with projects.database() as db:  # As PR1 saved it: no features.
+        saved = json.loads(db.execute("SELECT blueprint FROM song_operations").fetchone()[0])
+        del saved["features"]
+        db.execute("UPDATE song_operations SET blueprint=?", (json.dumps(saved),))
+    assert regenerate(client, pid).status_code == 200  # Every 2 beats still works.
+    outdated = regenerate(client, pid, style="strong")
+    assert outdated.status_code == 409 and outdated.json()["error"]["code"] == "rhythm_outdated"
+    assert client.post(f"/api/projects/{pid}/song/rhythm").status_code == 202
+    rhythm = wait(client, f"/api/projects/{pid}/song/rhythm")
+    assert rhythm["status"] == "ready" and rhythm["blueprint"]["features"]
+    assert regenerate(client, pid, style="strong").status_code == 200
+
+
+def test_a_song_without_a_clear_beat_cuts_on_a_labelled_fixed_grid(local, monkeypatch):
+    pytest.importorskip("numpy")
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid, blueprint = ready_song(client, directory, noise_file(directory / "noise.wav"))
+    assert blueprint["rhythm"]["clear"] is False and blueprint["rhythm"]["beats"] == []
+    response = regenerate(client, pid)
+    assert response.status_code == 200, response.text  # Was 409 song_beats_unclear.
+    sequence = response.json()["sequence"]
+    spacing = sequence["music"]["fallback_seconds"]
+    assert spacing and sequence["music"]["clear_beats"] is False
+    frames = round(spacing * 30)
+    cuts = [s["output_start_frame"] for s in sequence["slots"][1:]]
+    assert cuts and all(abs(b - a - frames) <= 1 for a, b in zip(cuts, cuts[1:])), cuts
