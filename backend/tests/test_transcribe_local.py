@@ -295,3 +295,36 @@ def test_invalid_video_timeline_never_starts_inference(tmp_path, monkeypatch, da
         adapter.run(
             tmp_path / "source.mp4", 3, "en", tmp_path, threading.Event(), time.monotonic() + 10
         )
+
+
+def test_a_song_is_read_from_0_s_with_its_words_and_vocal_regions(monkeypatch, tmp_path):
+    monkeypatch.setattr(adapter, "model_ready", lambda: True)
+    calls, decode = [], []
+
+    def tool(args, directory, name, *a, **kw):
+        calls.append(name)
+        if name == "transcription-audio":
+            decode.extend(args)
+            (directory / "audio.pcm").write_bytes(b"\0\0" * 16000)
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        words = [
+            {"start": 0.5, "end": 1.0, "word": " Hello"},
+            {"start": 0.99, "end": 1.5, "word": " world."},  # 10 ms overlap: trimmed.
+        ]
+        data = speech(words) | {
+            "language": "en",
+            "versions": {"fixture": "mock"},
+            "speech": [[0.4, 1.6], [3.0, 99.0]],  # The last region runs past the 10 s read.
+        }
+        return subprocess.CompletedProcess(args, 0, json.dumps(data).encode(), b"")
+
+    monkeypatch.setattr(engine, "run_command", tool)
+    deadline = time.monotonic() + 10
+    cues, language, _, words, regions = adapter.transcribe(
+        tmp_path / "song.m4a", 10, "auto", tmp_path, threading.Event(), deadline, audio_only=True
+    )
+    assert calls == ["transcription-audio", "transcription-inference"]  # No video timeline probe.
+    assert "-copyts" not in decode and decode[decode.index("-t") + 1] == "10"
+    assert words == [(0.5, 1.0, "Hello"), (1.0, 1.5, "world.")]
+    assert regions == [(0.4, 1.6), (3.0, 10)]
+    assert [c.text for c in cues] == ["Hello world."] and language == "en"
