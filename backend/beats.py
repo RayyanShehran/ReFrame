@@ -264,3 +264,125 @@ def grid_cuts(beat_times, every=2, total_frames=3600, min_frames=MIN_SLOT_FRAMES
         if len(cuts) < MAX_SLOTS:
             return cuts, step
         step *= 2
+
+
+# Song cutting styles (docs/SONG_MODE.md). Each turns the song's beats into candidate cut frames
+# and a step per candidate; `style_cuts` then walks them, widening while over 60 slots.
+STYLES = ("every_1", "every_2", "every_4", "strong", "energy")
+FALLBACK_STRENGTH = 0.3  # Below this the unclear song's tempo is noise: use DEFAULT_SPACING.
+DEFAULT_SPACING = 1.0  # Seconds: 2 beats at 120 BPM.
+FALLBACK_BEATS = {"every_1": 1, "every_2": 2, "every_4": 4, "strong": 4, "energy": 2}
+ENERGY_STEPS = (4, 2, 1)  # Beats per cut in the quietest, middle and loudest third of the song.
+INTRO_SPLIT = 1.5  # An intro longer than 1.5 typical slots is split into slots of that length.
+ENERGY_SECONDS = 2.0  # Loudness is the RMS over +-2 s: the section, not a single hit.
+
+
+def beat_features(np, samples, beat_times):
+    """(accent, energy) per beat: the kick onset peak within 2 frames, and the loudness in dB
+    over +-2 s. Accent finds downbeats; energy finds loud and quiet sections."""
+    _, low = onset_envelope(np, samples, low=True)
+    n = len(low)
+    if not n or not beat_times:
+        return [], []
+    peak = np.lib.stride_tricks.sliding_window_view(np.pad(low, 2), 5).max(1)
+    power = np.concatenate([[0.0], np.cumsum(np.asarray(samples, np.float64) ** 2)])
+    half = int(ENERGY_SECONDS * SR)
+    accent, energy = [], []
+    for t in beat_times:
+        accent.append(round(float(peak[min(n - 1, int(round(t * RATE)))]), 4))
+        centre = int(t * SR)
+        lo, hi = max(0, centre - half), min(len(samples), centre + half)
+        mean = (power[hi] - power[lo]) / max(1, hi - lo)
+        energy.append(round(float(10 * np.log10(mean + 1e-10)), 3))
+    return accent, energy
+
+
+def downbeats(beat_times, accent):
+    """The bar's first beats, assuming 4 beats to a bar.
+
+    The beats are split into runs where no gap exceeds 1.5 median beat periods. In each run the
+    phase (0-3) whose beats have the loudest kicks on average marks the downbeats."""
+    if not beat_times:
+        return []
+    gaps = sorted(b - a for a, b in zip(beat_times, beat_times[1:]))
+    period = gaps[len(gaps) // 2] if gaps else 0
+    runs, start = [], 0
+    for i in range(1, len(beat_times) + 1):
+        if i == len(beat_times) or beat_times[i] - beat_times[i - 1] > 1.5 * period:
+            runs.append(range(start, i))
+            start = i
+    chosen = []
+    for run in runs:
+        indexes = list(run)
+        phase = max(
+            range(min(4, len(indexes))),
+            key=lambda p: sum(accent[i] for i in indexes[p::4]) / len(indexes[p::4]),
+        )
+        chosen.extend(indexes[phase::4])
+    return [beat_times[i] for i in chosen]
+
+
+def energy_steps(energy):
+    """Beats per cut for each beat: 1 in the loudest third of the song, 2 in the middle, 4 in the
+    quietest."""
+    ranked = sorted(energy)
+    low, high = ranked[len(ranked) // 3], ranked[(2 * len(ranked)) // 3]
+    return [ENERGY_STEPS[(e >= low) + (e >= high)] for e in energy]
+
+
+def style_cuts(times, steps, total_frames, min_frames=MIN_SLOT_FRAMES, intro=True):
+    """(cuts, widen, intro slots) for candidate cut times in seconds and a step per candidate.
+
+    From the first candidate, each cut moves on by its step (times `widen`). A cut closer than
+    `min_frames` to the previous cut or to the end is dropped. An intro before the first cut that
+    is longer than 1.5 typical slots is split evenly into slots near the median slot length.
+    While that leaves more than 60 slots, `widen` doubles."""
+    frames = [math.floor(t * 30 + 0.5) for t in times]
+    widen = 1
+    while True:
+        cuts, i = [], 0
+        while i < len(frames):
+            previous = cuts[-1] if cuts else 0
+            if frames[i] - previous >= min_frames and total_frames - frames[i] >= min_frames:
+                cuts.append(frames[i])
+            i += steps[i] * widen
+        added = []
+        # Only a late first beat makes an intro; a first slot long by the style's step is not one.
+        if intro and len(cuts) >= 2 and cuts[0] == frames[0]:
+            gaps = sorted(b - a for a, b in zip(cuts, cuts[1:]))
+            typical = gaps[len(gaps) // 2]
+            if cuts[0] > INTRO_SPLIT * typical:
+                pieces = max(1, min(round(cuts[0] / typical), cuts[0] // min_frames))
+                added = [cuts[0] * k // pieces for k in range(1, pieces)]
+        if len(cuts) + len(added) < MAX_SLOTS:
+            return added + cuts, widen, len(added)
+        widen *= 2
+
+
+def fallback_spacing(rhythm, style):
+    """Seconds between cuts for a song without a clear beat: the style's beats at the estimated
+    tempo when its pulse is at least FALLBACK_STRENGTH, else DEFAULT_SPACING."""
+    if rhythm.strength >= FALLBACK_STRENGTH and LOW_BPM <= rhythm.tempo_bpm <= HIGH_BPM:
+        return round(FALLBACK_BEATS[style] * 60 / rhythm.tempo_bpm, 3)
+    return DEFAULT_SPACING
+
+
+def song_cuts(rhythm, total_frames, style="every_2", min_frames=MIN_SLOT_FRAMES, features=None):
+    """(cuts, widen, intro slots, fallback seconds or None) for a song's cutting style.
+
+    `features` is (accent, energy) per beat, needed by "strong" and "energy"."""
+    if not rhythm.beats:
+        spacing = fallback_spacing(rhythm, style)
+        times = [spacing * k for k in range(1, int(total_frames / 30 / spacing) + 1)]
+        cuts, widen, _ = style_cuts(times, [1] * len(times), total_frames, min_frames, False)
+        return cuts, widen, 0, spacing
+    times = rhythm.beats
+    if style == "strong":
+        times = downbeats(times, features[0])
+        steps = [1] * len(times)
+    elif style == "energy":
+        steps = energy_steps(features[1])
+    else:
+        steps = [int(style.split("_")[1])] * len(times)
+    cuts, widen, intro = style_cuts(times, steps, total_frames, min_frames)
+    return cuts, widen, intro, None

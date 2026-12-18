@@ -95,3 +95,76 @@ it("creates a song project with its song and clips, then opens Customize without
   await waitFor(() => expect(bodies).toEqual([{ name: "My song video", kind: "song" }, "song"]));
   expect(uploaded).toBe(true);
 });
+
+it("replaces a song without deleting it first, and keeps it when the new one fails", async () => {
+  const calls: string[] = [];
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    calls.push(`${options.method ?? "GET"} ${url.split(pid)[1]}`);
+    if (url.endsWith("/song") && options.method === "POST") return fail ? ok({ error: { code: "unsupported_media", message: "Choose an MP3, WAV, M4A or AAC audio file." } }, 415) : ok({ status: "ready", song: { ...song, filename: "new.mp3" } });
+    if (url.endsWith("/song")) return ok({ status: "ready", song });
+    return ok({ status: "ready", message: null, failure_code: null, blueprint: { ...rhythm(true).blueprint, features: { accent: [1, 1], energy: [-9, -9] } } });
+  }));
+  render(<SongPanel projectId={pid} />);
+  const input = await screen.findByLabelText("Replace the song");
+  const cleared = vi.fn();  // Clearing the input lets the same file be chosen again after a failure.
+  Object.defineProperty(input, "value", { configurable: true, get: () => "C:\\fakepath\\bad.mp3", set: cleared });
+  fireEvent.change(input, { target: { files: [new File(["x"], "bad.mp3")] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose an MP3, WAV, M4A or AAC audio file.");
+  expect(screen.getByText(/song\.m4a · 16\.7 s/)).toBeInTheDocument();
+  expect(cleared).toHaveBeenCalledWith("");
+  fail = false;
+  fireEvent.change(screen.getByLabelText("Replace the song"), { target: { files: [new File(["x"], "new.mp3")] } });
+  expect(await screen.findByText(/new\.mp3 · 16\.7 s/)).toBeInTheDocument();
+  expect(calls.filter(c => !c.startsWith("GET"))).toEqual(["POST /song", "POST /song"]);
+  expect(screen.getByRole("button", { name: "Find the beats" })).toBeDisabled();
+});
+
+it("offers to find the beats again when they predate cutting styles", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/song") ? ok({ status: "ready", song }) : ok(rhythm(true))));
+  render(<SongPanel projectId={pid} />);
+  expect(await screen.findByRole("button", { name: "Find the beats again" })).toBeEnabled();
+  expect(screen.getByText(/strong-beat and energy cutting styles/)).toBeInTheDocument();
+});
+
+it("rebuilds song slots in the chosen cutting style after a warning, and labels the result", async () => {
+  const slot = { id: "00000000-0000-4000-8000-000000000000", clip_id: null, duration_frames: 30, source_start_frame: 0, source_end_frame: 30, output_start_frame: 0, output_end_frame: 30, reference_start_frame: null, reference_end_frame: null, source_hash: null };
+  const sequence = (revision: number, music: object) => ({ status: "incomplete", message: null, sequence: { schema_version: 2, revision, slots: [slot], output_frames: 30, music } });
+  let result: unknown = sequence(1, { style: "every_2", every_beats: 2, min_shot_frames: 3, widened: 1, intro_slots: 0, fallback_seconds: null });
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/clips")) return ok({ clips: [], total_bytes: 0, max_clips: 10, max_bytes: 1 });
+    if (options.method === "POST") { bodies.push(JSON.parse(options.body as string)); result = sequence(2, { style: "strong", every_beats: null, min_shot_frames: 9, widened: 2, intro_slots: 3, fallback_seconds: null }); }
+    return ok(result);
+  }));
+  render(<SequenceEditor projectId={pid} onState={() => {}} song />);
+  expect(await screen.findByText("Cut spacing: every 2 beats")).toBeInTheDocument();
+  const style = screen.getByRole("combobox", { name: "Cutting style" });
+  fireEvent.change(style, { target: { value: "energy" } });
+  expect(screen.getByText(/Saved slot assignments and unsaved edits reset/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Keep slots" }));
+  expect(style).toHaveValue("every_2");
+  expect(bodies).toEqual([]);
+  fireEvent.change(style, { target: { value: "strong" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Shortest shot (seconds)" }), { target: { value: "0.3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm replace slots" }));
+  expect(await screen.findByText("Cut spacing: strong beats only (widened ×2 to stay within 60 slots) · intro split into 4 slots")).toBeInTheDocument();
+  expect(bodies).toEqual([{ expected_revision: 1, replace: true, style: "strong", min_shot_frames: 9 }]);
+  expect(style).toHaveValue("strong");
+});
+
+it("labels the fixed grid of a song without a clear beat", async () => {
+  const slot = { id: "00000000-0000-4000-8000-000000000000", clip_id: null, duration_frames: 30, source_start_frame: 0, source_end_frame: 30, output_start_frame: 0, output_end_frame: 30, reference_start_frame: null, reference_end_frame: null, source_hash: null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/clips") ? ok({ clips: [], total_bytes: 0, max_clips: 10, max_bytes: 1 })
+    : ok({ status: "incomplete", message: null, sequence: { schema_version: 2, revision: 1, slots: [slot], output_frames: 30, music: { style: "every_2", every_beats: null, widened: 1, intro_slots: 0, fallback_seconds: 1.2 } } })));
+  render(<SequenceEditor projectId={pid} onState={() => {}} song />);
+  expect(await screen.findByText("No clear beat: cutting every 1.2 s")).toBeInTheDocument();
+});
+
+it("says every beat, not every 1 beats", async () => {
+  const slot = { id: "00000000-0000-4000-8000-000000000000", clip_id: null, duration_frames: 30, source_start_frame: 0, source_end_frame: 30, output_start_frame: 0, output_end_frame: 30, reference_start_frame: null, reference_end_frame: null, source_hash: null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/clips") ? ok({ clips: [], total_bytes: 0, max_clips: 10, max_bytes: 1 })
+    : ok({ status: "incomplete", message: null, sequence: { schema_version: 2, revision: 1, slots: [slot], output_frames: 30, music: { style: "every_1", every_beats: 1, widened: 1, intro_slots: 0, fallback_seconds: null } } })));
+  render(<SequenceEditor projectId={pid} onState={() => {}} song />);
+  expect(await screen.findByText("Cut spacing: every beat")).toBeInTheDocument();
+});

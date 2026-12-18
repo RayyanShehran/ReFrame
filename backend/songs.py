@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 import beats
 import clips
@@ -57,6 +57,13 @@ class Identity(color.Schema):
     media_sha256: str = Sha256
 
 
+class Features(color.Schema):
+    """Per beat: the kick's onset peak (finds downbeats) and the loudness in dB over +-2 s."""
+
+    accent: list[float] = Field(max_length=beats.MAX_BEATS)
+    energy: list[float] = Field(max_length=beats.MAX_BEATS)
+
+
 class Blueprint(color.Schema):
     schema_version: Literal[1] = 1
     algorithm_version: Literal["song-beats-v1"] = ALGORITHM
@@ -64,6 +71,15 @@ class Blueprint(color.Schema):
     source: Identity
     analyzed_seconds: float = Field(gt=0, le=120.1, allow_inf_nan=False)
     rhythm: beats.Rhythm
+    # Absent in beats found before cutting styles; "Find the beats" then runs again.
+    features: Features | None = None
+
+    @model_validator(mode="after")
+    def aligned(self):
+        count = len(self.rhythm.beats)
+        if self.features and {len(self.features.accent), len(self.features.energy)} != {count}:
+            raise ValueError("Beat features must match the beats.")
+        return self
 
 
 class Operation(color.Operation):
@@ -114,8 +130,21 @@ def parse(raw, extension, filename, size):
     )
 
 
+# The shared probe words its failures for videos; a song upload names audio instead.
+PROBE_MESSAGES = {
+    "unsupported_media": "The file is not readable audio.",
+    "invalid_metadata": "The audio metadata is invalid.",
+    "inspector_unavailable": "Audio inspection is unavailable on this server.",
+}
+
+
 async def probe(path, extension, filename, size):
-    return await clips.probe_file(path, extension, filename, size, parse)
+    try:
+        return await clips.probe_file(path, extension, filename, size, parse)
+    except ReferenceError as exc:
+        if "video" in exc.message.lower() and exc.code in PROBE_MESSAGES:
+            raise ReferenceError(exc.status_code, exc.code, PROBE_MESSAGES[exc.code]) from None
+        raise
 
 
 def row(connection, project_id):
@@ -138,6 +167,7 @@ def read(project_id):
 
 
 def begin(project_id):
+    """Check the project takes a song. Returns the current song's filename when replacing it."""
     with projects.database() as connection:
         project, song = row(connection, project_id)
         if project["status"] != "active":
@@ -145,13 +175,41 @@ def begin(project_id):
         if project["kind"] != "song":
             raise ReferenceError(409, "reference_project", "Only song projects take a song.")
         if song:
-            raise ReferenceError(409, "song_exists", "Remove the current song first.")
+            # Replacing: the current song stays until the new one is validated and in place.
+            return song["filename"] or ""
         connection.execute(
             "INSERT INTO songs(project_id, state) VALUES (?, 'staging')", (project_id,)
         )
+    return None
 
 
-def retain(project_id, path, details, digest):
+def replace(project_id, path, details, digest, old):
+    """Move the validated new song in, point the row at it, then delete the old file."""
+    destination = projects.media_path(project_id, path.name)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # shortcut: a crash between this move and the row update leaves an unreferenced file in the
+    # project folder until the project is deleted; add a sweep if that ever matters.
+    path.replace(destination)
+    try:
+        with projects.database() as connection:
+            connection.execute(
+                "UPDATE songs SET state='ready', filename=?, metadata=?, sha256=?, saved_at=? "
+                "WHERE project_id=?",
+                (path.name, details.model_dump_json(), digest, projects.now(), project_id),
+            )
+            connection.execute(
+                "UPDATE projects SET updated_at=? WHERE id=?", (projects.now(), project_id)
+            )
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    if old and old != path.name:
+        projects.media_path(project_id, old).unlink(missing_ok=True)
+
+
+def retain(project_id, path, details, digest, old=None):
+    if old is not None:
+        return replace(project_id, path, details, digest, old)
     destination = projects.media_path(project_id, path.name)
     with projects.database() as connection:
         connection.execute(
@@ -204,7 +262,7 @@ async def upload(project_id, request):
             503, "inspection_busy", "A project operation is running. Please retry shortly."
         )
     async with projects.operation_lock:
-        await projects.storage_call(begin, project_id)
+        old = await projects.storage_call(begin, project_id)
         try:
             async with clips.staged_clip(
                 request,
@@ -213,9 +271,10 @@ async def upload(project_id, request):
                 probe=probe,
                 prefix="song",
             ) as (details, path, digest):
-                await projects.storage_call(retain, project_id, path, details, digest)
+                await projects.storage_call(retain, project_id, path, details, digest, old)
         except BaseException:
-            await projects.storage_call(abort, project_id)
+            if old is None:  # A failed replacement leaves the current song as it was.
+                await projects.storage_call(abort, project_id)
             raise
         return await projects.storage_call(read, project_id)
 
@@ -256,6 +315,7 @@ def pipeline(current_source, directory, stop, deadline):
         if samples is None or not len(samples):
             raise engine.RetrievalFailure("audio_unavailable", "The song has no readable audio.")
         rhythm = beats.analyze(np, samples)
+        accent, energy = beats.beat_features(np, samples, rhythm.beats)
         identity = current_source["identity"]
         if color.digest(path, stop, deadline, max_bytes=clips.MAX_FILE) != identity.media_sha256:
             raise ReferenceError(409, "source_changed", "The song changed during analysis.")
@@ -264,6 +324,7 @@ def pipeline(current_source, directory, stop, deadline):
             source=identity,
             analyzed_seconds=len(samples) / beats.SR,
             rhythm=rhythm,
+            features=Features(accent=accent, energy=energy),
         )
     except TimeoutError:
         raise engine.RetrievalFailure("timeout", "Finding beats exceeded its time bound.") from None
@@ -292,10 +353,29 @@ staging = partial(color.staging, component=component)
 clean_stage = partial(color.clean_stage, component=component)
 fail_operation = partial(color.fail_operation, component=component)
 get_operation = partial(color.get_operation, component=component)
-begin_operation = partial(color.begin_operation, component=component)
 commit = partial(color.commit, component=component)
 prepare_delete = partial(color.prepare_delete, component=component)
 compensate = color.compensate
+
+
+def reusable(project_id):
+    """The current beats operation, unless its beats lack the features cutting styles need."""
+    current = get_operation(project_id, True)
+    if current.status == "ready" and current.blueprint and current.blueprint.features is None:
+        return None
+    return current
+
+
+def begin_operation(project_id):
+    """Start finding the beats. Beats found before cutting styles lack features: find them again."""
+    current = get_operation(project_id, True)
+    if current.status == "ready" and current.blueprint and current.blueprint.features is None:
+        fail_operation(
+            project_id,
+            str(current.operation_id),
+            engine.RetrievalFailure("features_missing", "Find the beats again for cutting styles."),
+        )
+    return color.begin_operation(project_id, component=component)
 
 
 def binding(project_id):

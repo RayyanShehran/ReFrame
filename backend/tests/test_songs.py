@@ -171,7 +171,6 @@ def test_song_upload_checks_type_and_project_kind(local, monkeypatch):
     result = upload(client, pid, song)
     assert result.status_code == 200, result.text
     assert result.json()["song"]["duration_seconds"] == pytest.approx(3, abs=0.05)
-    assert upload(client, pid, song).json()["error"]["code"] == "song_exists"
     assert client.delete(f"/api/projects/{pid}/song").json()["status"] == "empty"
     assert upload(client, pid, song).status_code == 200
     assert not list((directory / "project-staging").glob("song-*"))
@@ -200,7 +199,8 @@ def test_song_project_renders_cuts_on_every_second_beat_with_the_song_audio(loca
     result = generated_sequence.json()
     sequence = result["sequence"]
     assert result["status"] == "ready", result
-    assert sequence["algorithm_version"] == "song-beats-30fps-v1"
+    assert sequence["algorithm_version"] == "song-beats-30fps-v2"
+    assert sequence["music"]["style"] == "every_2" and sequence["music"]["widened"] == 1
     assert sequence["pacing"] is None and sequence["song"]["source"]["media_sha256"]
     assert sequence["music"]["mode"] == "song" and sequence["music"]["every_beats"] == 2
     assert sequence["output_frames"] == 360
@@ -265,3 +265,233 @@ def test_reference_only_requests_on_a_new_song_project_do_not_conflict_or_crash(
     # Starting reference work on a song project is a clear 409, not a crash.
     retrieval = client.post(f"/api/projects/{pid}/reference-media")
     assert retrieval.status_code == 409 and retrieval.json()["error"]["code"] == "song_project"
+
+
+# Cutting styles: pure helpers.
+
+
+def rhythm(times, tempo=120.0, strength=0.9):
+    return beats.Rhythm(tempo_bpm=tempo, strength=strength, clear=bool(times), beats=times)
+
+
+def test_every_n_styles_match_grid_cuts_and_report_widening():
+    times = [0.5 * k for k in range(1, 21)]  # 120 BPM from 0.5 s: beats every 15 frames.
+    for n in (1, 2, 4):
+        cuts, widen, intro, fallback = beats.song_cuts(rhythm(times), 330, f"every_{n}")
+        assert (cuts, widen) == (beats.grid_cuts(times, n, 330)[0], 1)
+        assert all(b - a == 15 * n for a, b in zip(cuts, cuts[1:]))
+        assert (widen, intro, fallback) == (1, 0, None)
+    fast = [0.3 * k for k in range(1, 400)]  # 200 BPM for 120 s.
+    assert beats.song_cuts(rhythm(fast), 3600, "every_1")[:2] == (
+        beats.grid_cuts(fast, 8, 3600)[0],
+        8,
+    )
+
+
+def test_minimum_shot_length_applies_after_the_style():
+    times = [0.5 * k for k in range(1, 21)]
+    cuts, *_ = beats.song_cuts(rhythm(times), 330, "every_1", min_frames=40)
+    assert cuts == [45, 90, 135, 180, 225, 270]  # The first slot counts too: 15 frames is short.
+    edges = [0, *cuts, 330]
+    assert min(b - a for a, b in zip(edges, edges[1:])) >= 40
+
+
+def test_strong_beats_follow_the_loudest_kick_phase_in_each_run():
+    times = [0.5 * k for k in range(1, 17)]  # 16 beats; the kick is loudest on beats 2, 6, 10, 14.
+    accent = [3.0 if k % 4 == 1 else 1.0 for k in range(16)]
+    assert beats.downbeats(times, accent) == [1.0, 3.0, 5.0, 7.0]
+    # After a 3 s gap the bar restarts on its own loudest phase.
+    later = times + [11.0 + 0.5 * k for k in range(8)]
+    accent2 = accent + [3.0 if k % 4 == 3 else 1.0 for k in range(8)]
+    assert beats.downbeats(later, accent2)[-2:] == [12.5, 14.5]
+    cuts, widen, _, _ = beats.song_cuts(rhythm(times), 300, "strong", features=(accent, [0] * 16))
+    assert cuts == [30, 90, 150, 210] and widen == 1
+
+
+def test_match_energy_cuts_faster_in_loud_sections():
+    times = [0.5 * k for k in range(1, 49)]  # 24 s: quiet, then middle, then loud 8 s sections.
+    energy = [-40.0] * 16 + [-25.0] * 16 + [-10.0] * 16
+    assert beats.energy_steps(energy) == [4] * 16 + [2] * 16 + [1] * 16
+    cuts, *_ = beats.song_cuts(rhythm(times), 740, "energy", features=([0] * 48, energy))
+    gaps = [b - a for a, b in zip(cuts, cuts[1:])]
+    assert gaps[0] == 60 and gaps[-1] == 15  # Every 4th beat when quiet, every beat when loud.
+    assert 30 in gaps
+    many = [0.25 * k for k in range(1, 480)]  # Loud for 120 s at 240 BPM: widened, and reported.
+    cuts, widen, *_ = beats.song_cuts(
+        rhythm(many), 3600, "energy", features=([0] * 479, [-10.0] * 479)
+    )
+    assert widen > 1 and len(cuts) < beats.MAX_SLOTS
+
+
+def test_a_late_first_beat_splits_the_intro_into_slot_sized_pieces():
+    times = [10 + 0.5 * k for k in range(20)]  # 10 s of intro, then a beat every 15 frames.
+    cuts, widen, intro, _ = beats.song_cuts(rhythm(times), 600, "every_2")
+    assert intro == 9 and cuts[:10] == [30 * k for k in range(1, 11)]  # 300 frames in 10 slots.
+    assert all(b - a == 30 for a, b in zip(cuts[9:], cuts[10:]))
+    # A beat at 0 s is too close to the start to cut; the long first slot it leaves in a quiet
+    # section (every 4th beat) is the style's step, not a beatless intro.
+    quiet = [0.5 * k for k in range(24)]
+    energy = ([0] * 24, [-40.0] * 8 + [-25.0] * 8 + [-10.0] * 8)
+    assert beats.song_cuts(rhythm(quiet), 360, "energy", features=energy)[2] == 0
+    # A short intro (under 1.5 slots) stays one slot.
+    assert beats.song_cuts(rhythm([1.2 + 0.5 * k for k in range(20)]), 600)[2] == 0
+
+
+def test_songs_without_a_clear_beat_cut_on_a_fixed_grid():
+    usable = rhythm([], tempo=100.0, strength=0.4)  # 2 beats at 100 BPM: every 1.2 s.
+    cuts, widen, intro, spacing = beats.song_cuts(usable, 300, "every_2")
+    assert spacing == 1.2 and cuts == [36, 72, 108, 144, 180, 216, 252, 288] and intro == 0
+    noise = rhythm([], tempo=150.0, strength=0.1)  # No usable tempo: the 1 s default.
+    cuts, _, _, spacing = beats.song_cuts(noise, 300, "strong")
+    assert spacing == beats.DEFAULT_SPACING and cuts == [30 * k for k in range(1, 10)]
+    fast = rhythm([], tempo=200.0, strength=0.5)  # 0.3 s for 120 s: widened to stay within 60.
+    cuts, widen, _, spacing = beats.song_cuts(fast, 3600, "every_1")
+    assert spacing == 0.3 and widen == 8 and len(cuts) < beats.MAX_SLOTS
+
+
+def test_beat_features_find_the_accented_kick_and_the_loud_half():
+    np = pytest.importorskip("numpy")
+    sr, period = beats.SR, 0.5
+    t = np.arange(int(16 * sr)) / sr
+    phase = np.mod(t, period)
+    kick = np.sin(2 * np.pi * 60 * t) * np.exp(-phase * 30) * (phase < 0.15)
+    bar = np.where(np.mod(np.floor(t / period), 4) == 0, 1.0, 0.3)  # Every 4th kick louder.
+    level = np.where(t < 8, 0.2, 1.0)  # Quiet first half.
+    samples = (kick * bar * level).astype(np.float32)
+    times = [round(period * k, 4) for k in range(1, 32)]
+    accent, energy = beats.beat_features(np, samples, times)
+    assert len(accent) == len(energy) == 31
+    strong = beats.downbeats(times, accent)
+    assert all(abs(b / 2 - round(b / 2)) < 1e-6 for b in strong)  # Beats at 2, 4, 6 ... s.
+    assert np.mean(energy[20:]) > np.mean(energy[:10]) + 6
+
+
+def test_replacing_a_song_keeps_the_old_one_until_the_new_one_is_valid(local, monkeypatch):
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid = song_project(client)["id"]
+    first = upload(client, pid, song_file(directory / "first.wav", seconds=3)).json()["song"]
+    folder = directory / "projects" / pid
+
+    def files():
+        return sorted(p.name for p in folder.glob("song-*"))
+
+    kept = files()
+    assert len(kept) == 1
+    fake = directory / "broken.mp3"
+    fake.write_bytes(b"not audio at all")
+    long = song_file(directory / "long.wav", seconds=601)  # Over the 10-minute limit.
+    for bad, kind in ((fake, "audio/mpeg"), (long, "audio/wav")):
+        failed = upload(client, pid, bad, content_type=kind)
+        assert failed.status_code in {415, 422}
+        assert "video" not in failed.json()["error"]["message"].lower()
+        assert client.get(f"/api/projects/{pid}/song").json() == {"status": "ready", "song": first}
+        assert files() == kept
+    second = upload(
+        client, pid, song_file(directory / "second.mp3", seconds=4), content_type="audio/mpeg"
+    )
+    assert second.status_code == 200, second.text
+    song = second.json()["song"]
+    assert song["filename"] == "second.mp3" and song["sha256"] != first["sha256"]
+    assert len(files()) == 1 and files() != kept  # The old file is gone once the new one is in.
+    assert not list((directory / "project-staging").glob("song-*"))
+
+
+def noise_file(path, seconds=8):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg required for generated-media integration")
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"anoisesrc=d={seconds}:a=0.2:seed=7"]
+        + ["-c:a", "pcm_s16le", str(path)],
+        check=True,
+    )
+    return path
+
+
+def ready_song(client, directory, path):
+    pid = song_project(client)["id"]
+    assert upload(client, pid, path).status_code == 200
+    assert client.post(f"/api/projects/{pid}/song/rhythm").status_code == 202
+    rhythm = wait(client, f"/api/projects/{pid}/song/rhythm")
+    assert rhythm["status"] == "ready", rhythm
+    return pid, rhythm["blueprint"]
+
+
+def regenerate(client, pid, **body):
+    current = client.get(f"/api/projects/{pid}/sequence").json()
+    revision = current["sequence"]["revision"] if current["sequence"] else 0
+    return client.post(
+        f"/api/projects/{pid}/sequence/generate",
+        json={"expected_revision": revision, "replace": True, **body},
+    )
+
+
+def test_cutting_styles_through_the_api_are_kept_per_project(local, monkeypatch):
+    pytest.importorskip("numpy")
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid, blueprint = ready_song(client, directory, song_file(directory / "song.wav"))
+    count = len(blueprint["rhythm"]["beats"])
+    assert len(blueprint["features"]["accent"]) == len(blueprint["features"]["energy"]) == count
+
+    def cuts(response):
+        assert response.status_code == 200, response.text
+        sequence = response.json()["sequence"]
+        return [s["output_start_frame"] for s in sequence["slots"][1:]], sequence["music"]
+
+    four, music = cuts(regenerate(client, pid, style="every_4", min_shot_frames=10))
+    assert music["every_beats"] == 4 and music["min_shot_frames"] == 10
+    assert all(abs(b - a - 60) <= 1 for a, b in zip(four, four[1:])), four
+    again, music = cuts(regenerate(client, pid))  # Omitted: the project's style is kept.
+    assert again == four and music["style"] == "every_4" and music["min_shot_frames"] == 10
+    one, _ = cuts(regenerate(client, pid, style="every_1"))
+    assert len(one) > 3 * len(four)
+    strong, music = cuts(regenerate(client, pid, style="strong"))
+    assert music["style"] == "strong" and music["every_beats"] is None
+    assert all(abs(b - a - 60) <= 1 for a, b in zip(strong, strong[1:])), strong
+    energy, music = cuts(regenerate(client, pid, style="energy"))
+    assert music["style"] == "energy" and energy
+
+    reference = create(client)["id"]
+    refused = client.post(
+        f"/api/projects/{reference}/sequence/generate",
+        json={"expected_revision": 0, "style": "every_1"},
+    )
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "reference_project"
+
+
+def test_beats_found_before_cutting_styles_are_found_again_for_strong_and_energy(
+    local, monkeypatch
+):
+    pytest.importorskip("numpy")
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid, _ = ready_song(client, directory, song_file(directory / "song.wav", seconds=6))
+    with projects.database() as db:  # As PR1 saved it: no features.
+        saved = json.loads(db.execute("SELECT blueprint FROM song_operations").fetchone()[0])
+        del saved["features"]
+        db.execute("UPDATE song_operations SET blueprint=?", (json.dumps(saved),))
+    assert regenerate(client, pid).status_code == 200  # Every 2 beats still works.
+    outdated = regenerate(client, pid, style="strong")
+    assert outdated.status_code == 409 and outdated.json()["error"]["code"] == "rhythm_outdated"
+    assert client.post(f"/api/projects/{pid}/song/rhythm").status_code == 202
+    rhythm = wait(client, f"/api/projects/{pid}/song/rhythm")
+    assert rhythm["status"] == "ready" and rhythm["blueprint"]["features"]
+    assert regenerate(client, pid, style="strong").status_code == 200
+
+
+def test_a_song_without_a_clear_beat_cuts_on_a_labelled_fixed_grid(local, monkeypatch):
+    pytest.importorskip("numpy")
+    client, directory, _ = local
+    monkeypatch.setattr(clips, "probe_file", REAL_PROBE)
+    pid, blueprint = ready_song(client, directory, noise_file(directory / "noise.wav"))
+    assert blueprint["rhythm"]["clear"] is False and blueprint["rhythm"]["beats"] == []
+    response = regenerate(client, pid)
+    assert response.status_code == 200, response.text  # Was 409 song_beats_unclear.
+    sequence = response.json()["sequence"]
+    spacing = sequence["music"]["fallback_seconds"]
+    assert spacing and sequence["music"]["clear_beats"] is False
+    frames = round(spacing * 30)
+    cuts = [s["output_start_frame"] for s in sequence["slots"][1:]]
+    assert cuts and all(abs(b - a - frames) <= 1 for a, b in zip(cuts, cuts[1:])), cuts

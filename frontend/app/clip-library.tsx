@@ -20,6 +20,7 @@ const songErrors: Record<string, string> = {
   song_beats_unclear: "No clear beat was found in this song, so it cannot set the cuts. Try a song with a steady beat.",
   song_project: "This is a song project: it has no reference video, so this step does not apply.",
   rhythm_required: "Find the song’s beats first, in the Song section.",
+  rhythm_outdated: "Find the song’s beats again in the Song section to use this cutting style.",
   song_required: "Choose a song first, in the Song section.",
 };
 export function readLibrary(data: unknown): Library {

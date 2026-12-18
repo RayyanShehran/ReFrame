@@ -463,6 +463,8 @@ async def start(
                 current = await projects.storage_call(
                     color.reusable, project_id, transcription_request
                 )
+        elif analysis == "song":
+            current = await projects.storage_call(color.reusable, project_id)
         else:
             current = await projects.storage_call(read, project_id, True)
         if current and current.status in {"running", "ready"}:
