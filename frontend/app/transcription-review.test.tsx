@@ -102,4 +102,13 @@ it("reads lyrics from a song, times pasted lyrics and explains a spread fallback
   expect(posted).toEqual([{ operation_id: "one", lyrics: "la la" }]);
   await waitFor(() => expect(screen.getByLabelText("Proposed cue 1 text")).toHaveValue("la la"));
   expect(screen.getByRole("button", { name: "Use these captions" })).toBeEnabled();
+  // Unchanged text is already timed: the button stays off until the lyrics differ, even after an edit is reverted.
+  const box = screen.getByLabelText("Paste lyrics (one line per subtitle)");
+  expect(screen.getByRole("button", { name: "Time my pasted lyrics" })).toBeDisabled();
+  expect(screen.getByText("These lyrics are already timed. Edit them to time them again.")).toBeVisible();
+  fireEvent.change(box, { target: { value: "la la la" } });
+  expect(screen.getByRole("button", { name: "Time my pasted lyrics" })).toBeEnabled();
+  fireEvent.change(box, { target: { value: "la la " } });
+  expect(screen.getByRole("button", { name: "Time my pasted lyrics" })).toBeDisabled();
+  expect(posted).toHaveLength(1);
 });

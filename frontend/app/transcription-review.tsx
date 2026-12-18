@@ -75,9 +75,10 @@ export function TranscriptionReview({ projectId, revision, hasText, draftToken, 
     finally { clearTimeout(timer); action.current = null; setActing(false); }
   }
   const lyricsText = lyrics ?? proposal?.lyrics ?? "";
+  const lyricsUnchanged = lyricsText.trim() === (proposal?.lyrics ?? "").trim();
   return <section aria-label={song ? "Subtitles from the song" : "Automatic captions"}>
     <h4>{song ? "Read lyrics from the song" : "Generate captions locally"}</h4>
-    {song ? <p className="hint panel-scope">Listens to the first 120 s of your song on this computer and times each line to the words it hears. Sung words are often missed or misheard: paste the lyrics for the right words, then check every time.</p> : <p className="hint panel-scope">Transcribes a completed render’s audio, including cuts and your saved audio choices. Review every word and time: speech mixed with music can be missed or misheard, and silence can produce invented text. No translation or reference-caption extraction.</p>}
+    {song ? <p className="hint panel-scope">Listens to the part of your song this video uses (the first 120 s unless you trimmed it) on this computer and times each line to the words it hears. Sung words are often missed or misheard: paste the lyrics for the right words, then check every time.</p> : <p className="hint panel-scope">Transcribes a completed render’s audio, including cuts and your saved audio choices. Review every word and time: speech mixed with music can be missed or misheard, and silence can produce invented text. No translation or reference-caption extraction.</p>}
     <label>{song ? "Lyrics language" : "Speech language"} <select disabled={blocked} value={language ?? proposal?.requested_language ?? "auto"} onChange={e => setLanguage(e.target.value as "auto" | "en" | "ar")}><option value="auto">Auto-detect</option><option value="en">English</option><option value="ar">Arabic</option></select></label>
     <button disabled={blocked || !operation} onClick={() => { setActionError(""); void start({ language: language ?? proposal?.requested_language ?? "auto", replace: operation?.status === "ready" }); }}>
       {song ? operation?.status === "failed" ? "Try reading the lyrics again" : proposal ? "Read the lyrics again" : "Read lyrics from the song"
@@ -92,7 +93,8 @@ export function TranscriptionReview({ projectId, revision, hasText, draftToken, 
           : proposal.alignment === "spread" ? "Few of your words were heard in the song, so each line is spread across the parts with vocals. Check every time."
           : "These lines are what was heard in the song. Paste the lyrics to fix the words."}</p>
         <label>Paste lyrics (one line per subtitle)<textarea dir="auto" disabled={blocked} maxLength={5000} value={lyricsText} onChange={e => setLyrics(e.target.value)} /></label>
-        <button disabled={blocked || lyrics === null} onClick={() => void act("lyrics")}>{lyricsText.trim() ? "Time my pasted lyrics" : "Use the heard lyrics"}</button>
+        <button disabled={blocked || lyricsUnchanged} onClick={() => void act("lyrics")}>{lyricsText.trim() ? "Time my pasted lyrics" : "Use the heard lyrics"}</button>
+        {lyricsUnchanged && proposal.lyrics?.trim() && <p className="hint">These lyrics are already timed. Edit them to time them again.</p>}
       </>}
       {!cues.length && <p>{song ? "No lyrics were heard. Paste the lyrics to place them over the song." : "No speech detected. No captions were added."}</p>}
       <fieldset disabled={blocked || operation?.stale}>
