@@ -90,7 +90,7 @@ def test_readable_word_cues_punctuation_overlap_and_empty():
     "word",
     [
         {"start": math.nan, "end": 1, "word": "hello"},
-        {"start": 1, "end": 1, "word": "hello"},
+        {"start": 1, "end": 0.5, "word": "hello"},
         {"start": 0, "end": 11, "word": "hello"},
         {"start": True, "end": 1, "word": "hello"},
         {"start": 0, "end": 1, "word": " "},
@@ -100,6 +100,26 @@ def test_readable_word_cues_punctuation_overlap_and_empty():
 def test_reject_invalid_words(word):
     with pytest.raises(engine.RetrievalFailure):
         adapter.cues_from_words(speech([word]), 10)
+
+
+def test_zero_length_words_from_music_take_no_time_and_loops_are_capped():
+    data = speech(
+        [
+            {"start": 1, "end": 1, "word": " I'm"},
+            {"start": 1, "end": 1, "word": " a"},
+            {"start": 1.02, "end": 1.5, "word": " cop."},
+            *[{"start": 2, "end": 2, "word": " -do"} for _ in range(40)],
+            {"start": 2, "end": 2.5, "word": " yeah."},
+            {"start": 10, "end": 10, "word": " end"},
+        ]
+    )
+    cues = adapter.cues_from_words(data, 10)
+    assert [(c.start, c.end) for c in cues] == [(1, 1.5), (2, 2.5)]
+    assert cues[0].text == "I'm a cop." and len(cues[1].text) <= 85
+    assert cues[1].text.startswith("-do -do") and cues[1].text.endswith("yeah.")
+    words = adapter.words_from(data)
+    assert words[:3] == [(1, 1, "I'm"), (1, 1, "a"), (1.02, 1.5, "cop.")]
+    assert words[-1] == (10, 10, "end") and len(words) < 44  # The loop was cut short.
 
 
 def test_limit_and_unusable_segments():

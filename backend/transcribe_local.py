@@ -87,6 +87,7 @@ def cues_from_words(data, duration):
         pending, cue_start, cue_end = "", None, None
         if not segment["words"]:
             invalid("Speech text has no word timestamps; cannot safely create timed cues.")
+        kept = []
         for word in segment["words"]:
             count += 1
             if count > 10000 or not isinstance(word, dict):
@@ -94,30 +95,43 @@ def cues_from_words(data, duration):
             a, b, token = word.get("start"), word.get("end"), word.get("word")
             if (
                 not all(type(v) in {int, float} and math.isfinite(v) for v in [a, b])
-                or not start <= a < b <= end
+                or not start <= a <= b <= end
                 or not isinstance(token, str)
                 or not token.strip()
                 or len(token.strip()) > 200
                 or "\n" in token
             ):
                 invalid()
-            if a < previous:
+            if (
+                a == b
+            ):  # Music often yields zero-length words: they take no time after the last word.
+                a = b = max(a, previous)
+                if pending and cue_end == cue_start and len(pending) + len(token) > 80:
+                    continue  # A pile-up of untimed words is a decoding loop: drop the rest.
+            elif a < previous:
                 if previous - a > 0.0200001 or b <= previous:
                     invalid("Word timestamps overlap by more than 20 ms or are out of order.")
                 a = previous
             previous = b
+            word["start"], word["end"] = a, b  # words_from reads these corrected times.
+            kept.append(word)
             separator = " " if pending and not token[0].isspace() else ""
             joined = (pending + separator + token).strip()
-            if pending and (len(joined) > 80 or b - cue_start > 5):
+            if pending and cue_end > cue_start and (len(joined) > 80 or b - cue_start > 5):
                 cues.append(captions.Cue(start=cue_start, end=cue_end, text=pending))
                 pending, cue_start = "", None
             cue_start = a if cue_start is None else cue_start
             pending = (pending + (separator if pending else "") + token).strip()
             cue_end = b
-            if pending.rstrip().endswith((".", "!", "?", "؟", "؛")):
+            if b > cue_start and pending.rstrip().endswith((".", "!", "?", "؟", "؛")):
                 cues.append(captions.Cue(start=cue_start, end=b, text=pending.strip()))
                 pending, cue_start = "", None
-        if pending:
+        segment["words"] = kept
+        if (
+            pending and cue_end == cue_start
+        ):  # Only zero-length words: give them a sliver if it fits.
+            cue_end = min(cue_start + 0.05, end)
+        if pending and cue_end > cue_start:
             cues.append(captions.Cue(start=cue_start, end=cue_end, text=pending.strip()))
         if len(cues) > 200:
             invalid(
