@@ -2,6 +2,21 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Song cutting styles (Song mode PR2) — 2026-12-18
+
+Cuts in a song project now offer a cutting style: every 1, 2 or 4 beats, strong beats only (the
+loudest-kick beat of each 4-beat bar) or match energy (every beat when loud, 2 in the middle, 4
+when quiet), plus a shortest shot. Changing either rebuilds the slots after a warning. A song with
+no clear beat cuts on a fixed grid labelled "No clear beat: cutting every X s" instead of failing,
+a late first beat's intro is split into slot-sized pieces, and replacing a song keeps the old one
+until the new one is valid. No schema bump: beat features and the style live in existing JSON.
+
+fk90 song: every beat 25 cuts, every 2 12, every 4 6, strong 6, energy 13, all on detected
+beats. The third reference's audio renders on a 1.0 s grid (38/38 cuts at the planned frame).
+Reference slots on fk, fk90, handwritten, printed and third are identical before and after. The
+e2e run and the click-through found four bugs, now fixed: a false intro split, "every 1 beats" wording, video
+wording on song upload errors, and a picker that could not retry the same file.
+
 ## Song projects in the app (Song mode PR1) — 2026-12-18
 
 The create screen asks whether to start from a TikTok reference or a song. A song project
