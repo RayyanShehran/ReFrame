@@ -14,6 +14,7 @@ MAX_LINES = 200
 LINE_CHARS = 80  # A pasted line longer than this is split at words into several cues.
 MATCHED = 0.2  # Below this share of pasted words heard, lines are spread over the vocals.
 MIN_CUE = 0.3  # Seconds a cue keeps when the times are crowded (less if the song is too short).
+WORD = 0.4  # Seconds per unheard word that sits beside heard words of its own line.
 
 
 def normal(word):
@@ -87,8 +88,9 @@ def align(text, words, speech, duration):
 
     Pasted and heard words are normalised and matched in order (difflib). A matched pasted word
     takes its heard word's times; unmatched words share the time between their matched
-    neighbours. Each pasted line is a cue. With fewer than 20% of pasted words heard, mode is
-    "spread": lines spread over the voice-activity regions instead."""
+    neighbours, but at most 0.4 s each beside heard words of their own line. Each pasted line is
+    a cue. With fewer than 20% of pasted words heard, mode is "spread":
+    lines spread over the voice-activity regions instead."""
     lines = lines_of(text)
     tokens = [(i, w) for i, line in enumerate(lines) for w in line.split()]
     pasted = [normal(w) for _, w in tokens]
@@ -123,6 +125,11 @@ def align(text, words, speech, duration):
         )
         right = words[pairs[k]][0] if k < len(tokens) else max(end, left)
         step = (right - left) / (k - run)
+        same_left = run > 0 and tokens[run - 1][0] == tokens[run][0]
+        same_right = k < len(tokens) and tokens[k][0] == tokens[k - 1][0]
+        if same_left != same_right:  # Keep a line's unheard edge next to its heard words.
+            step = min(step, WORD)
+            left = right - step * (k - run) if same_right else left
         for n in range(run, k):
             times[n] = (left + (n - run) * step, left + (n - run + 1) * step)
     spans = []

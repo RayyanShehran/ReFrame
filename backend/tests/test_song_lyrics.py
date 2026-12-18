@@ -58,6 +58,15 @@ def test_unmatched_pasted_words_are_interpolated_between_matched_neighbours():
     review_rules(cues, 6)
 
 
+def test_an_unheard_word_starting_a_line_stays_beside_its_heard_words_not_the_gap():
+    words = heard(" you@1.0-1.5", " know?@1.6-2.0", " parties@9.6-10.0", " go@10.1-10.4")
+    cues, mode, *_ = lyrics.align("you know?\nAny parties go\nthe end", words, [], 12)
+    assert mode == "lyrics"
+    assert (cues[1].start, cues[1].end) == (9.2, 10.4)  # "Any" takes 0.4 s, not 2.0-9.6.
+    assert cues[2].start == 10.4 and cues[2].end <= 12  # A whole unheard line still fills.
+    review_rules(cues, 12)
+
+
 def test_lines_are_spread_over_the_vocals_when_almost_nothing_was_heard():
     words = heard(" la@3.0-3.2")
     text = "first line here\nsecond line here\nthird line"
