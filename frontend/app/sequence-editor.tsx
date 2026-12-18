@@ -16,7 +16,7 @@ const savedCut = (music?: Music | null) => ({ style: music?.style ?? "every_2", 
 function spacing(m: Music) {
   const widened = (m.widened ?? 1) > 1 ? ` (widened ×${m.widened} to stay within 60 slots)` : !m.style && (m.every_beats ?? 2) > 2 ? " (widened to stay within 60 slots)" : "";
   if (m.fallback_seconds) return `No clear beat: cutting every ${Number(m.fallback_seconds.toFixed(2))} s${widened}`;
-  const style = !m.style || m.style.startsWith("every_") ? `every ${m.every_beats} beats` : styleLabels[m.style].toLowerCase();
+  const style = !m.style || m.style.startsWith("every_") ? (m.every_beats === 1 ? "every beat" : `every ${m.every_beats} beats`) : styleLabels[m.style].toLowerCase();
   return `Cut spacing: ${style}${widened}${m.intro_slots ? ` · intro split into ${m.intro_slots + 1} slots` : ""}`;
 }
 type Result = { status: "empty" | "incomplete" | "ready" | "stale"; sequence: Sequence | null; message: string | null };

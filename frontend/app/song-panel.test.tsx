@@ -156,3 +156,11 @@ it("labels the fixed grid of a song without a clear beat", async () => {
   render(<SequenceEditor projectId={pid} onState={() => {}} song />);
   expect(await screen.findByText("No clear beat: cutting every 1.2 s")).toBeInTheDocument();
 });
+
+it("says every beat, not every 1 beats", async () => {
+  const slot = { id: "00000000-0000-4000-8000-000000000000", clip_id: null, duration_frames: 30, source_start_frame: 0, source_end_frame: 30, output_start_frame: 0, output_end_frame: 30, reference_start_frame: null, reference_end_frame: null, source_hash: null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/clips") ? ok({ clips: [], total_bytes: 0, max_clips: 10, max_bytes: 1 })
+    : ok({ status: "incomplete", message: null, sequence: { schema_version: 2, revision: 1, slots: [slot], output_frames: 30, music: { style: "every_1", every_beats: 1, widened: 1, intro_slots: 0, fallback_seconds: null } } })));
+  render(<SequenceEditor projectId={pid} onState={() => {}} song />);
+  expect(await screen.findByText("Cut spacing: every beat")).toBeInTheDocument();
+});
