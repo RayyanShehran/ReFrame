@@ -5,7 +5,7 @@ import uuid
 from decimal import ROUND_FLOOR
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 import beats
 import clip_library
@@ -41,6 +41,15 @@ class Music(color.Schema):
     widened: int | None = Field(default=None, ge=1, le=1000, strict=True)  # Steps doubled by.
     intro_slots: int | None = Field(default=None, ge=0, le=60, strict=True)  # Split from intro.
     fallback_seconds: float | None = Field(default=None, gt=0, le=60, allow_inf_nan=False)
+
+    @model_serializer(mode="wrap")
+    def unset_song_fields(self, handler):
+        """Leave out unset cutting-style fields, so reference and v1 slots serialize as before."""
+        data = handler(self)
+        for key in ("style", "min_shot_frames", "widened", "intro_slots", "fallback_seconds"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class Assignment(color.Schema):
