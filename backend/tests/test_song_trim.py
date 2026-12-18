@@ -76,7 +76,9 @@ def test_a_10_s_window_mid_song_sets_beats_cuts_subtitles_and_audio(local, monke
     assert trim(client, pid, song, 6.25, 16.25).status_code == 200
 
     # The beats found for the whole song no longer fit: they are found again for the window.
-    assert client.get(f"{base}/song/rhythm").json()["status"] != "ready"
+    stale = client.get(f"{base}/song/rhythm").json()
+    assert (stale["status"], stale["failure_code"]) == ("failed", "trim_changed")
+    assert stale["message"] == "The part of the song changed. Find the beats again."
     assert client.post(f"{base}/song/rhythm").status_code == 202
     rhythm = wait(client, f"{base}/song/rhythm")["blueprint"]
     assert rhythm["analyzed_seconds"] == pytest.approx(10, abs=0.05)

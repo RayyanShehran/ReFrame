@@ -35,6 +35,7 @@ WINDOW_SECONDS = 120  # The longest part of a song a video uses: its first 120 s
 # Song heard around a trim when finding its beats: one 10 s excerpt rarely reaches the detector's
 # clarity on its own (fk90's 5-15 s scores 0.49 against 0.5), so beats come from a wider stretch.
 CONTEXT_SECONDS = 10
+TRIM_CHANGED = "The part of the song changed. Find the beats again."
 MIN_TRIM_SECONDS = 1
 # Upload extension -> the FFprobe format name its container must report.
 FORMATS = {".mp3": "mp3", ".wav": "wav", ".m4a": "mov", ".aac": "aac"}
