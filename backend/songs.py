@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 import beats
 import clips
@@ -57,6 +57,13 @@ class Identity(color.Schema):
     media_sha256: str = Sha256
 
 
+class Features(color.Schema):
+    """Per beat: the kick's onset peak (finds downbeats) and the loudness in dB over +-2 s."""
+
+    accent: list[float] = Field(max_length=beats.MAX_BEATS)
+    energy: list[float] = Field(max_length=beats.MAX_BEATS)
+
+
 class Blueprint(color.Schema):
     schema_version: Literal[1] = 1
     algorithm_version: Literal["song-beats-v1"] = ALGORITHM
@@ -64,6 +71,15 @@ class Blueprint(color.Schema):
     source: Identity
     analyzed_seconds: float = Field(gt=0, le=120.1, allow_inf_nan=False)
     rhythm: beats.Rhythm
+    # Absent in beats found before cutting styles; "Find the beats" then runs again.
+    features: Features | None = None
+
+    @model_validator(mode="after")
+    def aligned(self):
+        count = len(self.rhythm.beats)
+        if self.features and {len(self.features.accent), len(self.features.energy)} != {count}:
+            raise ValueError("Beat features must match the beats.")
+        return self
 
 
 class Operation(color.Operation):
@@ -286,6 +302,7 @@ def pipeline(current_source, directory, stop, deadline):
         if samples is None or not len(samples):
             raise engine.RetrievalFailure("audio_unavailable", "The song has no readable audio.")
         rhythm = beats.analyze(np, samples)
+        accent, energy = beats.beat_features(np, samples, rhythm.beats)
         identity = current_source["identity"]
         if color.digest(path, stop, deadline, max_bytes=clips.MAX_FILE) != identity.media_sha256:
             raise ReferenceError(409, "source_changed", "The song changed during analysis.")
@@ -294,6 +311,7 @@ def pipeline(current_source, directory, stop, deadline):
             source=identity,
             analyzed_seconds=len(samples) / beats.SR,
             rhythm=rhythm,
+            features=Features(accent=accent, energy=energy),
         )
     except TimeoutError:
         raise engine.RetrievalFailure("timeout", "Finding beats exceeded its time bound.") from None
@@ -322,10 +340,29 @@ staging = partial(color.staging, component=component)
 clean_stage = partial(color.clean_stage, component=component)
 fail_operation = partial(color.fail_operation, component=component)
 get_operation = partial(color.get_operation, component=component)
-begin_operation = partial(color.begin_operation, component=component)
 commit = partial(color.commit, component=component)
 prepare_delete = partial(color.prepare_delete, component=component)
 compensate = color.compensate
+
+
+def reusable(project_id):
+    """The current beats operation, unless its beats lack the features cutting styles need."""
+    current = get_operation(project_id, True)
+    if current.status == "ready" and current.blueprint and current.blueprint.features is None:
+        return None
+    return current
+
+
+def begin_operation(project_id):
+    """Start finding the beats. Beats found before cutting styles lack features: find them again."""
+    current = get_operation(project_id, True)
+    if current.status == "ready" and current.blueprint and current.blueprint.features is None:
+        fail_operation(
+            project_id,
+            str(current.operation_id),
+            engine.RetrievalFailure("features_missing", "Find the beats again for cutting styles."),
+        )
+    return color.begin_operation(project_id, component=component)
 
 
 def binding(project_id):
