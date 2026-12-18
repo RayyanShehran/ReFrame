@@ -7,7 +7,18 @@ import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./
 import { Badge, Banner, Details } from "./ui";
 
 type Slot = Assignment & { source_end_frame: number; output_start_frame: number; output_end_frame: number; source_hash: string | null };
-type Sequence = { schema_version: 1 | 2; revision: number; slots: Slot[]; output_frames: number; music?: { every_beats?: number | null } | null };
+type Style = "every_1" | "every_2" | "every_4" | "strong" | "energy";
+type Music = { every_beats?: number | null; style?: Style | null; min_shot_frames?: number | null; widened?: number | null; intro_slots?: number | null; fallback_seconds?: number | null };
+type Sequence = { schema_version: 1 | 2; revision: number; slots: Slot[]; output_frames: number; music?: Music | null };
+export const styleLabels: Record<Style, string> = { every_1: "Every beat", every_2: "Every 2 beats", every_4: "Every 4 beats", strong: "Strong beats only", energy: "Match the song’s energy" };
+const savedCut = (music?: Music | null) => ({ style: music?.style ?? "every_2", min: String((music?.min_shot_frames ?? 3) / 30) });
+/** What a song sequence's cuts follow, as generated: the style, widening, a split intro, or the no-beat grid. */
+function spacing(m: Music) {
+  const widened = (m.widened ?? 1) > 1 ? ` (widened ×${m.widened} to stay within 60 slots)` : !m.style && (m.every_beats ?? 2) > 2 ? " (widened to stay within 60 slots)" : "";
+  if (m.fallback_seconds) return `No clear beat: cutting every ${Number(m.fallback_seconds.toFixed(2))} s${widened}`;
+  const style = !m.style || m.style.startsWith("every_") ? `every ${m.every_beats} beats` : styleLabels[m.style].toLowerCase();
+  return `Cut spacing: ${style}${widened}${m.intro_slots ? ` · intro split into ${m.intro_slots + 1} slots` : ""}`;
+}
 type Result = { status: "empty" | "incomplete" | "ready" | "stale"; sequence: Sequence | null; message: string | null };
 type Draft = { id: string; clip_id: string | null; start: string; duration: string; reference_start_frame?: number | null; reference_end_frame?: number | null };
 export type SequenceState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; duration?: number };
@@ -26,6 +37,7 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   const [clips, setClips] = useState<SourceClip[]>([]), [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [confirm, setConfirm] = useState(false);
   const [review, setReview] = useState<Assignment | null>(null);
+  const [cut, setCut] = useState(savedCut());
   const [playingRange, setPlayingRange] = useState(false);
   const player = useRef<HTMLVideoElement | null>(null), action = useRef<AbortController | null>(null);
   const sequence = result?.sequence;
@@ -35,7 +47,7 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   useEffect(() => { onState({ revision, ready, dirty, busy, duration: sequence ? sequence.output_frames / 30 : undefined }); }, [onState, revision, ready, dirty, busy, sequence]);
   useWorkspaceReport("sequence", "cuts", busy ? "Working" : ready && !dirty ? "Ready" : error || result?.status === "stale" ? "Needs attention" : "Needs input", undefined, dirty);
   function restore(data: unknown) {
-    setReview(null); const value = parse(data); setResult(value); setSlots(drafts(value.sequence?.slots ?? [])); setSelected(previous => value.sequence?.slots.some(s => s.id === previous) ? previous : value.sequence?.slots[0]?.id ?? ""); setConfirm(false); setError("");
+    setReview(null); const value = parse(data); setResult(value); setCut(savedCut(value.sequence?.music)); setSlots(drafts(value.sequence?.slots ?? [])); setSelected(previous => value.sequence?.slots.some(s => s.id === previous) ? previous : value.sequence?.slots[0]?.id ?? ""); setConfirm(false); setError("");
   }
   useEffect(() => {
     const controller = new AbortController();
@@ -59,12 +71,15 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   function patch(change: Partial<Draft>) { setPlayingRange(false); player.current?.pause(); setSlots(v => v.map(s => s.id === selected ? { ...s, ...change } : s)); }
   function select(id: string) { setReview(null); player.current?.pause(); setPlayingRange(false); setSelected(id); const n = slots.findIndex(s => s.id === id); navigation?.select({ kind: "slot", id, label: `Sequence slot ${n + 1}`, time: slots.slice(0, n).reduce((t, s) => t + Number(s.duration), 0) }); }
   function move(index: number, direction: number) { setSlots(v => { const next = [...v]; [next[index], next[index + direction]] = [next[index + direction], next[index]]; return next; }); }
+  const minShot = Math.round(Number(cut.min) * 30), minValid = cut.min.trim() !== "" && integer(minShot, 3, 90);
+  // A new style or minimum shot rebuilds the slots, so an existing sequence asks first.
+  function choose(change: Partial<typeof cut>) { setCut(v => ({ ...v, ...change })); if (sequence) setConfirm(true); }
   async function run(kind: "generate" | "save" | "reload") {
     if (action.current) return;
     const controller = new AbortController(); action.current = controller; setBusy(true); setError("");
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const body = kind === "generate" ? { expected_revision: revision ?? 0, replace: !!sequence }
+      const body = kind === "generate" ? { expected_revision: revision ?? 0, replace: !!sequence, ...(song ? { style: cut.style, min_shot_frames: minShot } : {}) }
         : kind === "save" ? { expected_revision: revision, slots: slots.map(s => ({ id: s.id, clip_id: s.clip_id, duration_frames: Math.round(Number(s.duration) * 30), source_start_frame: Math.round(Number(s.start) * 30), reference_start_frame: s.reference_start_frame, reference_end_frame: s.reference_end_frame })) } : undefined;
       const data = await clipRequest(projectId, `/sequence${kind === "generate" ? "/generate" : ""}`, body, controller.signal);
       if (!controller.signal.aborted) restore(data);
@@ -73,9 +88,15 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   }
   return <section className="reference-section" aria-label="Multi-clip sequence">
     <h3>Multi-clip sequence</h3><p className="panel-scope">{song ? "Slots cut on the song’s beats, with your clips dealt in turn." : "Slots from the reference’s estimated shots, each assigned a range of your footage."}</p>
-    <button disabled={busy || !result} onClick={() => sequence || dirty ? setConfirm(true) : void run("generate")}>{song ? sequence ? "Recreate slots from the song’s beats" : "Create slots from the song’s beats" : sequence ? "Regenerate slots from reference pacing" : "Create slots from reference pacing"}</button>
-    {song && sequence?.music?.every_beats && <p role="status">Cut spacing: every {sequence.music.every_beats} beats{sequence.music.every_beats > 2 ? " (widened to stay within 60 slots)" : ""}</p>}
-    {confirm && <div role="group" aria-label="Confirm slot replacement"><p>Replace the saved slots and unsaved edits? This clears assignments and can make captions and transcription stale.</p><button disabled={busy} onClick={() => void run("generate")}>Confirm replace slots</button><button onClick={() => setConfirm(false)}>Keep slots</button></div>}
+    {song && <div role="group" aria-label="Cutting style">
+      <label>Cutting style <select value={cut.style} disabled={busy || !result} onChange={e => choose({ style: e.target.value as Style })}>{Object.entries(styleLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Shortest shot (seconds) <input type="number" min={0.1} max={3} step={0.1} value={cut.min} disabled={busy || !result} onChange={e => choose({ min: e.target.value })} /></label>
+      {!minValid && <Banner tone="danger" role="alert">Choose a shortest shot from 0.1 to 3 seconds.</Banner>}
+      <p className="hint">Strong beats are the loudest kick in each bar of 4 beats. Match energy cuts every beat in the song’s loudest parts, every 2 in the middle and every 4 in the quietest.</p>
+    </div>}
+    <button disabled={busy || !result || (song && !minValid)} onClick={() => sequence || dirty ? setConfirm(true) : void run("generate")}>{song ? sequence ? "Recreate slots from the song’s beats" : "Create slots from the song’s beats" : sequence ? "Regenerate slots from reference pacing" : "Create slots from reference pacing"}</button>
+    {song && sequence?.music && (sequence.music.every_beats || sequence.music.style) && <p role="status">{spacing(sequence.music)}</p>}
+    {confirm && <div role="group" aria-label="Confirm slot replacement"><p>{song ? "Rebuild the slots with this cutting style? Saved slot assignments and unsaved edits reset, and captions can become stale." : "Replace the saved slots and unsaved edits? This clears assignments and can make captions and transcription stale."}</p><button disabled={busy || (song && !minValid)} onClick={() => void run("generate")}>Confirm replace slots</button><button onClick={() => { setConfirm(false); setCut(savedCut(sequence?.music)); }}>Keep slots</button></div>}
     {sequence && <>
       {!song && <details><summary>Automatic selection · proposals and locked ranges</summary><AssemblyReview projectId={projectId} revision={sequence.revision} savedSlots={sequence.slots} clips={clips} dirty={dirty} disabled={busy} onApply={v => { setReview(null); setSlots(drafts(v)); setSelected(v[0]?.id ?? ""); }} onPreview={v => { player.current?.pause(); setPlayingRange(false); setSelected(v.id); setReview(v); }} /></details>}
       {result?.message && <Banner tone="info" role="status">{result.message}</Banner>}
