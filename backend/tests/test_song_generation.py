@@ -104,3 +104,30 @@ def test_generate_on_a_song_project_without_a_song_says_what_to_add(local):
     response = client.post(f"/api/projects/{pid}/generation", json={})
     assert response.status_code == 409
     assert response.json()["error"]["message"] == "Add your song before generating."
+
+
+def test_a_song_edit_previews_a_framed_still_of_a_slot(local, monkeypatch):
+    client, directory, _ = local
+    monkeypatch.setattr(transcribe_local, "model_ready", lambda: False)
+    pid = song_with_clips(client, directory, monkeypatch)
+    url = f"/api/projects/{pid}/generation"
+    assert client.post(url, json={"captions": "off"}).status_code == 202
+    assert wait(client, url, timeout=180)["status"] == "ready"
+    sequence = client.get(f"/api/projects/{pid}/sequence").json()["sequence"]
+    slot = sequence["slots"][1]
+    framing = client.get(f"/api/projects/{pid}/framing").json()["settings"]
+    assert (framing["format"], framing["fit"]) == ("portrait", "fill")
+    preview = client.post(
+        f"/api/projects/{pid}/frame-preview",
+        json={
+            "expected_recipe_revision": 0,
+            "expected_framing_revision": framing["revision"],
+            "expected_grading_revision": 0,
+            "timestamp_seconds": slot["source_start_frame"] / 30,
+            "slot_id": slot["id"],
+            "expected_sequence_revision": sequence["revision"],
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    image = preview.json()["edited"]
+    assert image["width"] * 16 == image["height"] * 9  # A 9:16 still of the song edit.
