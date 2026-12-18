@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "Features": {
+      "additionalProperties": false,
+      "description": "Per beat: the kick's onset peak (finds downbeats) and the loudness in dB over +-2 s.",
+      "properties": {
+        "accent": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 1000,
+          "title": "Accent",
+          "type": "array"
+        },
+        "energy": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 1000,
+          "title": "Energy",
+          "type": "array"
+        }
+      },
+      "required": [
+        "accent",
+        "energy"
+      ],
+      "title": "Features",
+      "type": "object"
+    },
     "Identity": {
       "additionalProperties": false,
       "properties": {
@@ -83,6 +111,17 @@
     },
     "rhythm": {
       "$ref": "#/$defs/Rhythm"
+    },
+    "features": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Features"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

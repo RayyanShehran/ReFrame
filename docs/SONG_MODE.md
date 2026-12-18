@@ -2,22 +2,27 @@
 
 A song project cuts your clips to a song you upload instead of copying a TikTok reference. The
 song's beats set the cuts and the song is the output's audio. This is PR1 of Song mode: an
-audio-only beat-cut project. Cutting styles, subtitles, trimming the song and smarter clip choice
-come later.
+audio-only beat-cut project; PR2 adds cutting styles, a grid for songs without a clear beat, a
+split intro and safe song replacement. Subtitles, trimming the song and smarter clip choice come
+later.
 
 ## Flow
 
 In the app: choose **A song** on the create screen, add the song and clips, then **Create and
-customize**. In Customize, the Song section finds the beats, Cuts creates the slots (the
-spacing used is shown read-only), Audio saves "Your song", and Export renders. Through the API:
+customize**. In Customize, the Song section finds the beats, Cuts creates the slots in a cutting
+style with a shortest shot (changing either rebuilds the slots and resets their assignments, after
+a warning), Audio saves "Your song", and Export renders. Through the API:
 
 1. `POST /api/projects` with `{"name": ..., "kind": "song"}`. No link.
 2. `POST /api/projects/{id}/song`: one MP3, WAV, M4A or AAC file, up to 100 MiB and 10 minutes.
-   `DELETE` removes it so another can be uploaded.
+   Posting again replaces the song: the new file is validated first, and a failed upload leaves
+   the old song as it was. `DELETE` removes it.
 3. Upload clips as usual (`POST /api/projects/{id}/clips`).
 4. `POST /api/projects/{id}/song/rhythm` finds the beats in the background; poll `GET` on the same
    path.
-5. `POST /api/projects/{id}/sequence/generate` makes the slots and assigns clips.
+5. `POST /api/projects/{id}/sequence/generate` makes the slots and assigns clips. Optional
+   `style` (`every_1`, `every_2`, `every_4`, `strong`, `energy`) and `min_shot_frames` (3-90);
+   omitted, the project's last ones are kept (`every_2` and 3 frames at first).
 6. `POST /api/projects/{id}/audio` with `"mode": "song"`.
 7. `POST /api/projects/{id}/render` with the sequence and audio revisions, as for any sequence.
 
@@ -25,11 +30,28 @@ spacing used is shown read-only), Audio saves "Your song", and Export renders. T
 
 - **Beats.** `beats.analyze`, the same detector reference projects use
   ([BEAT_SYNC.md](BEAT_SYNC.md)), on the song's first 120 s, decoded to mono 22,050 Hz.
-- **Cuts.** `beats.grid_cuts` puts a cut on every 2nd detected beat, starting at the first beat.
-  While that would make more than 60 slots it uses every 4th, then every 8th beat. A cut closer
-  than 3 frames to the previous cut or to the end is dropped. The output is the song's first
-  120 s, or the whole song when it is shorter. Cuts are not snapped: they are already on the
-  song's beats and the song plays from 0 s.
+- **Beat features.** With the beats, each beat's kick accent (the low-band (<150 Hz) onset
+  peak within 2 frames) and loudness (RMS in dB over +-2 s) are stored.
+- **Cutting styles.** `beats.song_cuts` walks the beats from the first one:
+  - *Every 1, 2 or 4 beats*: a cut every Nth beat.
+  - *Strong beats only*: the bar's first beats, assuming 4 beats to a bar. The beats are split
+    into runs at gaps over 1.5 beat periods; in each run the phase (0-3) whose beats have the
+    loudest kicks on average marks the downbeats, and every downbeat is a cut.
+  - *Match energy*: each beat's loudness is ranked against the whole song. In the loudest third
+    the next cut is 1 beat on, in the middle third 2 beats, in the quietest third 4.
+- **Shortest shot.** Applied after the style: a cut closer than `min_shot_frames` (default 3) to
+  the previous cut, to the start or to the end is dropped.
+- **Widening.** While the cuts would make more than 60 slots, every step doubles (2, 4, 8 ...).
+  The factor is reported (`music.widened`, "widened ×N" in Cuts).
+- **Intro.** When the first beat comes later than 1.5 typical slots, the beatless intro before
+  it is split evenly into slots near the median slot length (`music.intro_slots`), instead of
+  one long first slot.
+- **No clear beat.** A song without clear beats cuts on a fixed grid: the style's beats (1, 2 or
+  4; strong 4, energy 2) at the estimated tempo when its pulse strength is at least 0.3, else
+  every 1.0 s. Cuts shows "No clear beat: cutting every X s" (`music.fallback_seconds`). Reference
+  projects never get invented beats.
+- **Output.** The song's first 120 s, or the whole song when shorter. Cuts are not snapped: they
+  are already on the song's beats (or its grid) and the song plays from 0 s.
 - **Clips.** Dealt in turn. Each clip continues from where its last slot stopped and starts again
   from 0 when it runs out. A clip too short for a slot is skipped for that slot, and a slot no
   clip can fill stays unassigned, so the sequence is not ready until you assign it.
@@ -45,9 +67,13 @@ and reference pacing. Their reads return empty states. Starting reference retrie
 
 ## Limits
 
-- Songs without a clear beat return 409 `song_beats_unclear` at slot generation. There is no
-  fallback grid yet.
-- A long beatless intro makes a long first slot, which needs a clip at least that long.
+- Strong beats assume 4 beats to a bar; in 3/4 or with a weak kick they are every 4th beat at the
+  loudest phase, not true downbeats.
+- Match energy ranks loudness within the song; an evenly loud song is all one third.
+- A gap inside the song where the detector drops unclear beats still makes one long slot, and a
+  long beatless outro is not split.
+- Beats found before cutting styles must be found again (the button says so) for the strong and
+  energy styles; every-N styles keep working.
 - Clip choice is round-robin, not matched to the music.
 - Beat finding needs the optional visual extra (NumPy).
 
@@ -57,3 +83,10 @@ fk90's audio (16.7 s, 90.67 BPM) with 7 clips: 13 slots on every 2nd beat. All 1
 1 frame of a detected beat, 9 of 12 within 1 frame of a true kick, and all 12 are in the rendered
 MP4 at the planned frame. The beats in the output's audio match the song's, so the song plays
 from 0 s.
+
+PR2 (fk90 song, 26 beats at 90.67 BPM; `evidence/song-mode/pr2/`): every beat 25 cuts, every 2
+12, every 4 6, strong 6, energy 13, every beat with a 1 s shortest shot 11. Every cut is on a
+detected beat and the every-N counts match an independent count. The third reference's audio (no
+clear beat, pulse 0.25) cuts every 1.0 s: 38 cuts, all 38 at the planned frame in the rendered MP4.
+Slots on the five reference projects (fk, fk90, handwritten, printed, third) at three audio
+offsets are identical before and after.
