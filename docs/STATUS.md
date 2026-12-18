@@ -2,6 +2,26 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Song mode polish (Song mode PR4) — 2026-12-18
+
+Song projects now have one-click **Generate video** (beats, slots every 2 beats, 9:16, song audio,
+lyrics when the local model is installed, otherwise a plain notice, then render), a **trim** (Start
+and End sliders with Play this part, at most 120 s; beats, slots, lyrics and render audio all follow
+it), a framed 9:16 still of any slot under Framing, the Song/Reference choice on the Workspace create
+form, a "Time my pasted lyrics" button that stays off until the text changes, and long beatless
+gaps and outros split into slots like the intro. No schema bump: the trim lives in the song's
+metadata and in the song binding, omitted when untrimmed.
+
+Evidence (`evidence/song-mode/pr4/`): reference projects fk, fk90, handwritten, printed and third
+give identical slots at three audio offsets, pacing, captions and transcription on main and the
+branch. Generate on the sung (11 s) and spoken (39.6 s) tracks with the 7 IDK clips: 720 × 1280,
+30 fps, song audio, 1 and 11 subtitle lines, every planned cut in the MP4 at its frame. A 10 s trim
+of fk90 at 4-14 s: its 15 beats equal the whole-song beats inside the window, 7/7 cuts on them, the
+render's audio matches the song from 4.000 s. The spoken track at 15-25 s: 3 subtitle lines, all
+inside the window. Real runs found three bugs, fixed with tests: old subtitles blocked Generate's
+render when no lyrics were heard; a 10 s excerpt alone fell under the beat detector's clarity (now
+analysed with 10 s of song either side); a trim change reported the beats as "invalid".
+
 ## Subtitles from the song (Song mode PR3) — 2026-12-18
 
 Song projects get a **Subtitles** section: "Read lyrics from the song" runs the local
