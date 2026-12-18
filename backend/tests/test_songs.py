@@ -323,6 +323,21 @@ def test_match_energy_cuts_faster_in_loud_sections():
     assert widen > 1 and len(cuts) < beats.MAX_SLOTS
 
 
+def test_long_beatless_stretches_mid_song_and_the_outro_split_like_the_intro():
+    # Beats every 15 frames to 5 s, none from 5 s to 15 s, beats again to 20 s, then 10 s silent.
+    times = [0.5 * k for k in range(1, 11)] + [15 + 0.5 * k for k in range(11)]
+    cuts, widen, intro, _ = beats.song_cuts(rhythm(times), 900, "every_2")
+    assert (widen, intro) == (1, 0)
+    gap = [c for c in cuts if 150 < c < 450]
+    assert gap == list(range(180, 450, 30))  # 300 frames in 10 slots of 30, not one slot.
+    outro = [c for c in cuts if c > 600]
+    assert outro == list(range(630, 900, 30))  # The silent end splits the same way.
+    assert max(b - a for a, b in zip(cuts, cuts[1:])) <= 45  # No slot over 1.5 typical.
+    # A missed beat at every 1 (2 slots long) is not a beatless stretch.
+    steady = [0.5 * k for k in range(1, 21)]
+    assert 315 not in beats.song_cuts(rhythm(steady), 330, "every_1")[0]
+
+
 def test_a_late_first_beat_splits_the_intro_into_slot_sized_pieces():
     times = [10 + 0.5 * k for k in range(20)]  # 10 s of intro, then a beat every 15 frames.
     cuts, widen, intro, _ = beats.song_cuts(rhythm(times), 600, "every_2")
