@@ -2,6 +2,17 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Subtitles from the song (Song mode PR3) — 2026-12-18
+
+Song projects get a **Subtitles** section: "Read lyrics from the song" runs the local
+faster-whisper model on the song itself (no render needed), and a "Paste lyrics" box re-times the
+user's lines to the words heard, or spreads them over the vocal parts when almost nothing was heard
+(and says so). The result opens in the existing review screen and saves as captions with the
+usual styles. Missing model or extra gives the setup command. No schema bump. Real tracks exposed
+two bugs, now fixed: whisper's zero-length words on music failed 7 of 19 tracks outright, and an
+unheard first word pulled a line 3.5 s early. Reference sequences, pacing, captions and
+transcription reads on fk, fk90, handwritten, printed and third are identical before and after.
+
 ## Song cutting styles (Song mode PR2) — 2026-12-18
 
 Cuts in a song project now offer a cutting style: every 1, 2 or 4 beats, strong beats only (the

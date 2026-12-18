@@ -3,8 +3,8 @@
 A song project cuts your clips to a song you upload instead of copying a TikTok reference. The
 song's beats set the cuts and the song is the output's audio. This is PR1 of Song mode: an
 audio-only beat-cut project; PR2 adds cutting styles, a grid for songs without a clear beat, a
-split intro and safe song replacement. Subtitles, trimming the song and smarter clip choice come
-later.
+split intro and safe song replacement; PR3 adds subtitles read from the song or pasted. Trimming
+the song and smarter clip choice come later.
 
 ## Flow
 
@@ -25,6 +25,32 @@ a warning), Audio saves "Your song", and Export renders. Through the API:
    omitted, the project's last ones are kept (`every_2` and 3 frames at first).
 6. `POST /api/projects/{id}/audio` with `"mode": "song"`.
 7. `POST /api/projects/{id}/render` with the sequence and audio revisions, as for any sequence.
+   Add the caption revision to burn in subtitles (below).
+
+## Subtitles
+
+The Subtitles section (Captions in reference projects) reads lyrics from the song itself, not a
+render, so it works before the first render.
+
+1. `POST /api/projects/{id}/transcription` (`language` auto/en/ar) runs the optional local
+   faster-whisper model on the song's first 120 s (audio only, from 0 s) in the background. The
+   proposal keeps the heard words with times, the voice-activity regions and the heard cues, and is
+   bound to the song's SHA-256. A second `POST` with the same song and language returns it; another
+   language needs `replace`. Replacing the song marks it stale ("The song changed…"). Without the
+   extra or the model the operation fails with the setup command, never a server error.
+2. `POST .../transcription/lyrics` (`operation_id`, `lyrics` up to 5000 characters and 200 lines)
+   re-times pasted lyrics. Pasted and heard words are normalised (case, punctuation, NFKC) and
+   matched in order (difflib). A matched word takes its heard times; unheard words share the time
+   between matched neighbours, but a line's unheard first or last words stay beside its heard words
+   (0.4 s each). Each pasted line is one cue (lines over 80 characters split at words). With fewer
+   than 20% of pasted words heard (sung vocals), lines are spread over the voice-activity regions
+   by length (`alignment: "spread"`), and the UI says so. Empty lyrics restore the heard cues.
+3. `POST .../transcription/apply` binds the reviewed cues to the current slots (409
+   `sequence_stale` until every slot has a clip); saving uses the caption API as usual, and the
+   render burns them in with the caption presets and animations.
+
+Whisper on music often returns zero-length words; these now take no time after the previous word
+instead of failing the whole transcription (renders benefit too).
 
 ## Method
 
@@ -76,6 +102,10 @@ and reference pacing. Their reads return empty states. Starting reference retrie
   energy styles; every-N styles keep working.
 - Clip choice is round-robin, not matched to the music.
 - Beat finding needs the optional visual extra (NumPy).
+- Reading lyrics needs the optional transcription extra and model. The base model hears few sung
+  words and loops on repeated phrases ("I'm not a cop, I'm not a cop…"); review every cue.
+- Pasted lines past the last heard word are spread to the end of the last vocal region, so a
+  chorus the model missed gets plausible, not heard, times.
 
 ## Evidence
 
@@ -88,5 +118,12 @@ PR2 (fk90 song, 26 beats at 90.67 BPM; `evidence/song-mode/pr2/`): every beat 25
 12, every 4 6, strong 6, energy 13, every beat with a 1 s shortest shot 11. Every cut is on a
 detected beat and the every-N counts match an independent count. The third reference's audio (no
 clear beat, pulse 0.25) cuts every 1.0 s: 38 cuts, all 38 at the planned frame in the rendered MP4.
+
+PR3 (`evidence/song-mode/pr3/`): 36 local TikTok tracks all transcribe (7 failed before the
+zero-length word fix). Sung track (11 s, "I like to move it"): 10 words, 1 cue; spoken track
+(39.6 s dialogue over music): 79 words, 11 cues. Word starts against vocal-band energy onsets:
+sung median 0.12 s (10/10 within 0.25 s), spoken median 0.10 s (7/9 within 0.25 s). Four pasted
+lines on the sung track: each once, in order, inside the song. Rendered with subtitles: each line
+is on screen at its planned time and changes within one frame of the planned boundary.
 Slots on the five reference projects (fk, fk90, handwritten, printed, third) at three audio
 offsets are identical before and after.

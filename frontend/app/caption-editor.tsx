@@ -57,7 +57,7 @@ async function request(projectId: string, signal: AbortSignal, body?: unknown, f
   } finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
 }
 const drafts = (cues: Cue[]): DraftCue[] => cues.map(c => ({ ...c, start: String(c.start), end: String(c.end) }));
-export function CaptionEditor({ projectId, planState, sequenceState = emptySequence, onState, appearance, sourceKey = "" }: { projectId: string; planState: PlanState; sequenceState?: SequenceState; onState: (state: CaptionState) => void; appearance?: AppearanceContext; sourceKey?: string }) {
+export function CaptionEditor({ projectId, planState, sequenceState = emptySequence, onState, appearance, sourceKey = "", song = false }: { projectId: string; planState: PlanState; sequenceState?: SequenceState; onState: (state: CaptionState) => void; appearance?: AppearanceContext; sourceKey?: string; song?: boolean }) {
   const navigation = useWorkspaceNavigation();
   const [selectedCueChoice, setSelectedCue] = useState(0), [issuesOnly, setIssuesOnly] = useState(false);
   const selectedCue = navigation?.selection?.kind === "cue" ? Number(navigation.selection.id) : selectedCueChoice;
@@ -133,16 +133,16 @@ export function CaptionEditor({ projectId, planState, sequenceState = emptySeque
   }
   function edit(index: number, key: "start" | "end" | "text", value: string) { setCues(all => all.map((c, i) => i === index ? { ...c, [key]: value } : c)); setConfirm(false); }
   useWorkspaceReport("caption-settings", "captions", busy || proposalBusy ? "Working" : error || (!!result && !ready) ? "Needs attention" : ready ? dirty ? "Needs input" : "Ready" : "Needs input", "Saving or loading caption…", dirty);
-  return <section className="reference-section" aria-label="Captions">
-    <h3>Captions</h3>
-    <p className="panel-scope">Manual text, imported SRT, or reviewed automatic transcription.</p>
+  return <section className="reference-section" aria-label={song ? "Subtitles" : "Captions"}>
+    <h3>{song ? "Subtitles" : "Captions"}</h3>
+    <p className="panel-scope">{song ? "Lyrics read from your song or pasted by you, reviewed here, then styled like captions." : "Manual text, imported SRT, or reviewed automatic transcription."}</p>
     {!result && !error && <Badge state="working" role="status">Loading captions…</Badge>}
     {error && <Banner tone="danger" role="alert" id={`caption-save-error-${projectId}`}>{error}</Banner>}
     {result && <>
       <Badge state={!ready ? "needs-attention" : dirty ? "needs-input" : "ready"} role="status">{!ready ? result.font_available === false ? "Selected font unavailable" : "Stale caption timeline" : dirty ? "Unsaved caption changes" : track?.revision ? "Saved" : "Disabled by default"}</Badge>
       {result.message && <Banner tone="danger" role="alert">{result.message}</Banner>}
       {result.font_warnings?.map(w => <Banner tone="info" role="note" key={w}>{w}</Banner>)}
-      <details><summary>Recognition & evidence · transcription and review</summary><TranscriptionReview key={projectId} projectId={projectId} revision={revision ?? 0} hasText={!!(cues.length || track?.cues.length || dirty)} draftToken={JSON.stringify(cues)} busy={busy}
+      <details open={song}><summary>{song ? "Lyrics from the song · read, paste and review" : "Recognition & evidence · transcription and review"}</summary><TranscriptionReview song={song} key={projectId} projectId={projectId} revision={revision ?? 0} hasText={!!(cues.length || track?.cues.length || dirty)} draftToken={JSON.stringify(cues)} busy={busy}
         onBusy={setProposalBusy} onApply={(value: Application) => { setCues(drafts(value.cues)); setMode(value.timeline.mode); setProvenance(value.provenance); setAutomaticId(value.automatic_proposal_id); setEnabled(true); setPreview(null); setConfirmation(null); setError(""); }} /></details>
       <fieldset className="recipe-controls" aria-describedby={error ? `caption-save-error-${projectId}` : undefined} disabled={busy || proposalBusy || fontBusy || matchBusy || motionBusy}>
         <legend>Caption track</legend>

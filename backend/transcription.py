@@ -1,20 +1,31 @@
-"""Reviewed caption proposals; the shared media worker owns inference and cleanup."""
+"""Reviewed caption proposals; the shared media worker owns inference and cleanup.
+
+Reference projects transcribe a completed render. Song projects transcribe the song itself (its
+first 120 s), keep the heard words, and can retime pasted lyrics to them (song_lyrics.py).
+"""
 
 import sys
 import uuid
+from decimal import ROUND_FLOOR
 from functools import partial
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer, model_validator
 
 import audio_settings
 import captions
 import color_analysis as color
+import edit_plan
 import projects
 import reference_engine as engine
+import song_lyrics
+import songs
 import transcribe_local as adapter
 import video_render as render
 from references import ReferenceError
+
+SONG_FIELDS = ("song", "duration_seconds", "words", "speech", "heard", "lyrics", "alignment")
+SONG_FIELDS += ("matched_words", "lyric_words")
 
 TABLE = "transcription_operations"
 STAGING = "transcription-staging"
@@ -34,6 +45,15 @@ class GenerateRequest(color.Schema):
     replace: bool = Field(default=False, strict=True)
 
 
+Seconds = Field(ge=0, le=120, allow_inf_nan=False)
+
+
+class Word(color.Schema):
+    start: float = Seconds
+    end: float = Seconds
+    word: str = Field(min_length=1, max_length=200)
+
+
 class Proposal(color.Schema):
     schema_version: Literal[1] = 1
     algorithm_version: Literal["base-word-cues-v1"] = ALGORITHM
@@ -42,11 +62,38 @@ class Proposal(color.Schema):
     versions: dict[str, str]
     requested_language: Literal["auto", "en", "ar"]
     detected_language: str = Field(min_length=1, max_length=10)
-    output_id: uuid.UUID
-    output_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    binding: captions.AutomaticBinding
+    # A render's proposal binds the output; a song's binds the song and its output length.
+    output_id: uuid.UUID | None = None
+    output_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    binding: captions.AutomaticBinding | None = None
     cues: list[captions.Cue] = Field(max_length=200)
     generated_at: str
+    song: songs.Identity | None = None
+    duration_seconds: float | None = Field(default=None, gt=0, le=120, allow_inf_nan=False)
+    words: list[Word] | None = Field(default=None, max_length=10000)  # What the model heard.
+    speech: list[tuple[float, float]] | None = Field(default=None, max_length=adapter.MAX_SPEECH)
+    heard: list[captions.Cue] | None = Field(default=None, max_length=200)  # Cues before lyrics.
+    lyrics: str | None = Field(default=None, max_length=song_lyrics.MAX_CHARS)
+    alignment: Literal["heard", "lyrics", "spread"] | None = None
+    matched_words: int | None = Field(default=None, ge=0)
+    lyric_words: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def bound(self):
+        render_bound = None not in (self.output_id, self.output_sha256, self.binding)
+        song_bound = None not in (self.song, self.duration_seconds, self.words, self.heard)
+        if render_bound == song_bound:
+            raise ValueError("A proposal binds either a render or a song.")
+        return self
+
+    @model_serializer(mode="wrap")
+    def unset_song_fields(self, handler):
+        """Leave out unset song fields, so render proposals serialize as before."""
+        data = handler(self)
+        for key in SONG_FIELDS:
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class Operation(color.Schema):
@@ -65,6 +112,11 @@ class ApplyRequest(color.Schema):
     expected_caption_revision: int = Field(ge=0, strict=True)
     replace: bool = Field(default=False, strict=True)
     cues: list[captions.Cue] = Field(min_length=1, max_length=200)
+
+
+class LyricsRequest(color.Schema):
+    operation_id: uuid.UUID
+    lyrics: str = Field(max_length=song_lyrics.MAX_CHARS)  # Empty: back to the heard words.
 
 
 class Application(color.Schema):
@@ -93,7 +145,17 @@ def binding(project_id, timeline, stop=None, deadline=None):
     )
 
 
+def song_source(project_id, stop=None, deadline=None):
+    """The song file and its output length: the part a song project's video plays."""
+    current = songs.source(project_id, stop, deadline)
+    song = songs.read(project_id).song
+    frames = min(edit_plan.frames(song.duration_seconds, ROUND_FLOOR), 3600)
+    return {"path": current["path"], "song": current["identity"], "duration": frames / 30}
+
+
 def source(project_id, stop=None, deadline=None):
+    if projects.is_song(project_id):
+        return song_source(project_id, stop, deadline)
     with projects.database() as connection:
         project = projects.row_project(connection, project_id)
         if project["status"] != "active":
@@ -150,7 +212,11 @@ def get_operation(project_id, require_active=False):
         return Operation()
     proposal = Proposal.model_validate_json(row["blueprint"]) if row["blueprint"] else None
     stale, message = False, row["message"]
-    if proposal:
+    if proposal and proposal.song:
+        current = songs.read(project_id)
+        if not current.song or current.song.sha256 != proposal.song.media_sha256:
+            stale, message = True, "The song changed. Read the lyrics from the song again."
+    elif proposal:
         try:
             if binding(project_id, proposal.binding.timeline) != proposal.binding:
                 raise ReferenceError(
@@ -183,6 +249,10 @@ def reusable(project_id, request):
     return None
 
 
+def source_hash(value):
+    return value["song"].media_sha256 if "song" in value else value["output"].sha256
+
+
 def begin_operation(project_id, request):
     current = reusable(project_id, request)
     if current:
@@ -197,14 +267,41 @@ def begin_operation(project_id, request):
         connection.execute(
             f"INSERT INTO {TABLE}(project_id,operation_id,state,started_at,"
             "source_hash,algorithm_version) VALUES (?,?,'running',?,?,?)",
-            (project_id, operation_id, projects.now(), value["output"].sha256, ALGORITHM),
+            (project_id, operation_id, projects.now(), source_hash(value), ALGORITHM),
         )
     value["language"] = request.language
     return get_operation(project_id), value
 
 
+def song_pipeline(value, directory, stop, deadline):
+    cues, language, versions, words, speech = adapter.transcribe(
+        value["path"],
+        value["duration"],
+        value["language"],
+        directory,
+        stop,
+        deadline,
+        audio_only=True,
+    )
+    return value, Proposal(
+        versions=versions,
+        requested_language=value["language"],
+        detected_language=language,
+        song=value["song"],
+        duration_seconds=value["duration"],
+        cues=cues,
+        heard=cues,
+        words=[Word(start=a, end=b, word=w) for a, b, w in words],
+        speech=speech,
+        alignment="heard",
+        generated_at=projects.now(),
+    )
+
+
 def pipeline(value, directory, stop, deadline):
     directory.mkdir(parents=True, exist_ok=False)
+    if "song" in value:
+        return song_pipeline(value, directory, stop, deadline)
     cues, language, versions = adapter.run(
         value["path"],
         value["output"].duration_seconds,
@@ -228,11 +325,21 @@ def pipeline(value, directory, stop, deadline):
 
 def commit(project_id, operation_id, value, proposal, stop, deadline):
     color.guard(stop, deadline)
-    if (
-        binding(project_id, proposal.binding.timeline, stop, deadline) != proposal.binding
-        or color.digest(value["path"], stop, deadline, max_bytes=render.MAX_BYTES)
-        != proposal.output_sha256
-    ):
+    if proposal.song:
+        current = songs.read(project_id).song
+        changed = (
+            not current
+            or current.sha256 != proposal.song.media_sha256
+            or color.digest(value["path"], stop, deadline, max_bytes=songs.clips.MAX_FILE)
+            != proposal.song.media_sha256
+        )
+    else:
+        changed = (
+            binding(project_id, proposal.binding.timeline, stop, deadline) != proposal.binding
+            or color.digest(value["path"], stop, deadline, max_bytes=render.MAX_BYTES)
+            != proposal.output_sha256
+        )
+    if changed:
         raise engine.RetrievalFailure(
             "source_changed", "Audio, timeline or output changed during generation."
         )
@@ -275,16 +382,47 @@ def apply(project_id, request):
         raise ReferenceError(
             409, "caption_replace_required", "Confirm replacing the existing caption draft."
         )
+    # A song's captions bind the current slots: the song plays from 0 s under any of them.
+    timeline = (
+        captions.timeline(project_id, "sequence") if proposal.song else proposal.binding.timeline
+    )
     try:
         captions.Choices(cues=request.cues)
-        captions.validate_duration(request.cues, proposal.binding.timeline.duration_seconds)
+        captions.validate_duration(request.cues, timeline.duration_seconds)
     except ValueError as exc:
         raise ReferenceError(422, "invalid_caption", str(exc).split("\n")[0]) from None
     return Application(
         cues=request.cues,
-        timeline=proposal.binding.timeline,
+        timeline=timeline,
         automatic_proposal_id=request.operation_id,
     )
+
+
+def lyrics(project_id, request):
+    """Retime pasted lyrics to a song proposal's heard words; empty restores the heard cues."""
+    proposal = validated_proposal(project_id, request.operation_id)
+    if not proposal.song:
+        raise ReferenceError(409, "reference_project", "Pasted lyrics are for song projects.")
+    text = request.lyrics.strip()
+    update = {"cues": proposal.heard, "lyrics": None, "alignment": "heard"}
+    update |= {"matched_words": None, "lyric_words": None}
+    if text:
+        if len(song_lyrics.lines_of(text)) > song_lyrics.MAX_LINES:
+            raise ReferenceError(422, "lyrics_too_long", "Paste at most 200 lines of lyrics.")
+        words = [(w.start, w.end, w.word) for w in proposal.words]
+        cues, mode, matched, total = song_lyrics.align(
+            text, words, proposal.speech or [], proposal.duration_seconds
+        )
+        update = {"cues": cues, "lyrics": text, "alignment": mode}
+        update |= {"matched_words": matched, "lyric_words": total}
+    retimed = Proposal.model_validate(proposal.model_dump() | update)
+    with projects.database() as connection:
+        connection.execute(
+            f"UPDATE {TABLE} SET blueprint=? WHERE project_id=? AND operation_id=? "
+            "AND state='ready'",
+            (retimed.model_dump_json(), project_id, str(request.operation_id)),
+        )
+    return get_operation(project_id)
 
 
 def discard(project_id):

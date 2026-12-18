@@ -493,7 +493,10 @@ def save(project_id, request, *, visible_binding=None, generated_audio=None):
             import transcription
 
             proposal = transcription.validated_proposal(project_id, request.automatic_proposal_id)
-            automatic_binding = proposal.binding
+            if proposal.song:  # Song times: the song plays from 0 s under the current slots.
+                automatic_binding = transcription.binding(project_id, binding)
+            else:
+                automatic_binding = proposal.binding
             if automatic_binding.timeline != binding:
                 raise ReferenceError(409, "proposal_stale", "Use the proposal's output timeline.")
     if request.provenance == "automatic_reference":
