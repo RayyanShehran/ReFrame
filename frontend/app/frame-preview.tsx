@@ -17,7 +17,7 @@ function parse(data: unknown, projectId: string, revision: number, framingRevisi
   return p;
 }
 
-export function FramePreview({ projectId, duration, revision, recipeReady, recipeDirty, recipeBusy, framing, grading }: { projectId: string; duration: number | null; revision: number | null; recipeReady: boolean; recipeDirty: boolean; recipeBusy: boolean; framing: FramingState; grading?: GradingState }) {
+export function FramePreview({ projectId, duration, revision, recipeReady, recipeDirty, recipeBusy, framing, grading, song = false }: { projectId: string; duration: number | null; revision: number | null; recipeReady: boolean; recipeDirty: boolean; recipeBusy: boolean; framing: FramingState; grading?: GradingState; song?: boolean }) {
   const navigation = useWorkspaceNavigation();
   const selectedSlot = navigation?.selection && navigation.selection.kind !== "cue" ? `${navigation.selection.kind}:${navigation.selection.id}` : "";
   const [selection, setSelection] = useState({ key: "", slot: "" });
@@ -32,7 +32,7 @@ export function FramePreview({ projectId, duration, revision, recipeReady, recip
   const validTime = duration !== null && !!time.trim() && Number.isFinite(Number(time)) && Number(time) >= rangeStart && Number(time) <= (rangeEnd ?? 0) && (!choice?.slotId || Number(time) < (rangeEnd ?? 0));
   const ready = recipeReady && revision !== null && framing.ready && framing.revision !== null && !recipeBusy && !framing.busy;
   const outdated = !!preview && (!recipeReady || preview.recipe_revision !== revision || preview.framing_revision !== framing.revision || (grading && (preview.grading_revision !== grading.revision || preview.clip_id !== choice?.clipId || preview.slot_id !== (choice?.slotId ?? null) || preview.inspectedVersion !== choice?.version)));
-  useWorkspaceReport("frame-preview", "style", busy ? "Working" : error ? "Needs attention" : "Ready", "Updating before/after preview…");
+  useWorkspaceReport("frame-preview", song ? "framing" : "style", busy ? "Working" : error ? "Needs attention" : "Ready", "Updating before/after preview…");
   useEffect(() => () => { generation.current++; action.current?.abort(); action.current = null; setBusy(false); }, [projectId, revision, framing.revision, recipeReady, grading?.revision, choice?.key]);
   function changeTime(value: string) {
     generation.current++; action.current?.abort(); action.current = null; setBusy(false); setError(""); setTime(value);
@@ -59,8 +59,8 @@ export function FramePreview({ projectId, duration, revision, recipeReady, recip
     }
   }
   return <section className="reference-section" aria-label="Before and after frame preview">
-    <h3 id={`preview-${projectId}`} tabIndex={-1}>Reference / original / graded frame</h3>
-    <p className="panel-scope">A still frame using saved color and framing.</p>
+    <h3 id={`preview-${projectId}`} tabIndex={-1}>{song ? "Preview a frame of the video" : "Reference / original / graded frame"}</h3>
+    <p className="panel-scope">{song ? "A still frame of a slot with the saved framing, as the video shows it." : "A still frame using saved color and framing."}</p>
     {grading && <label>Clip or slot to inspect<select value={choice?.key ?? ""} onChange={e => { setSelection({ key: e.target.value, slot: selectedSlot }); changeTime(""); setTime(null); }}>{grading.choices.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}</select></label>}
     <label>Source time (seconds)<input type="number" min={rangeStart} max={rangeEnd ?? 0} step="any" value={time} disabled={duration === null} onChange={e => changeTime(e.target.value)} /></label>
     {duration === null ? <p>Save footage to choose a source frame.</p> : <p className="hint">Selected source range: {rangeStart.toFixed(3)}–{(rangeEnd ?? duration).toFixed(3)} seconds. The clip end selects its last available frame.</p>}
@@ -74,7 +74,7 @@ export function FramePreview({ projectId, duration, revision, recipeReady, recip
     {preview && <>
       <p role="status">{outdated ? "Outdated preview" : "Frame preview"} · Source {preview.timestamp_seconds.toFixed(3)} seconds (requested {preview.requested_timestamp_seconds.toFixed(3)}) · {grading ? `Color revision ${preview.grading_revision}` : `Recipe revision ${preview.recipe_revision}`} · Framing revision {preview.framing_revision}</p>
       {outdated && <p>Saved color/framing changed or a required match became unavailable. Update explicitly; previous images remain available.</p>}
-      <div className="frame-preview-images">{preview.reference && <figure><figcaption>Reference look</figcaption><Image unoptimized src={`data:image/png;base64,${preview.reference.png_base64}`} width={preview.reference.width} height={preview.reference.height} alt="Reference color look" /></figure>}{(["original", "edited"] as const).map(key => <figure key={key}><figcaption>{key === "original" ? "Original" : "Graded"}</figcaption><Image unoptimized src={`data:image/png;base64,${preview[key].png_base64}`} width={preview[key].width} height={preview[key].height} alt={`${key === "original" ? "Original footage, entire normalized image without creative adjustments" : "Graded footage with saved color settings and framing"}, source ${preview.timestamp_seconds.toFixed(3)} seconds, recipe revision ${preview.recipe_revision}, framing revision ${preview.framing_revision}`} /></figure>)}</div>
+      <div className="frame-preview-images">{preview.reference && <figure><figcaption>Reference look</figcaption><Image unoptimized src={`data:image/png;base64,${preview.reference.png_base64}`} width={preview.reference.width} height={preview.reference.height} alt="Reference color look" /></figure>}{(["original", "edited"] as const).map(key => <figure key={key}><figcaption>{key === "original" ? "Original" : song ? "In the video" : "Graded"}</figcaption><Image unoptimized src={`data:image/png;base64,${preview[key].png_base64}`} width={preview[key].width} height={preview[key].height} alt={`${key === "original" ? "Original footage, entire normalized image without creative adjustments" : song ? "Footage with the saved framing, as the video shows it" : "Graded footage with saved color settings and framing"}, source ${preview.timestamp_seconds.toFixed(3)} seconds, recipe revision ${preview.recipe_revision}, framing revision ${preview.framing_revision}`} /></figure>)}</div>
       {preview.warnings.map(warning => <Banner tone="info" role="note" key={warning}>{warning}</Banner>)}
     </>}
     <Details><p className="hint">Review cuts, audio and captions through the video render. Images may downscale to a maximum edge of 960 pixels; this is not an encoded-video quality preview.</p></Details>

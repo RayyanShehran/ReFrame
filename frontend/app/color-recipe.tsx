@@ -159,5 +159,6 @@ export function ColorRecipe({ projectId, analysesReady, footageDuration = null, 
     </WorkspaceSection><WorkspaceSection section="export">
     <div className="export-workbench"><RenderVideo grading={song ? undefined : grading} savedStrength={grading.mode === "basic" ? recipe?.strength : undefined} savedValues={grading.mode === "basic" ? recipe?.selected : undefined} framingState={framingState} projectId={projectId} revision={activeRevision} recipeReady={activeReady} dirty={activeDirty} busy={activeBusy} planState={planState} sequenceState={sequenceState} audioState={audioState} captionState={captionState} song={song} />
     </div></WorkspaceSection><WorkspaceSection section="framing"><FramingControls key={`framing-${projectId}`} projectId={projectId} grading={grading} onState={setFramingState} />
+    {song && <FramePreview song key={`preview-${projectId}`} projectId={projectId} duration={footageDuration} grading={{ ...initialGrading, ready: true, choices: sequenceState.choices ?? [], sequenceRevision: sequenceState.revision }} revision={0} recipeReady recipeDirty={false} recipeBusy={false} framing={framingState} />}
   </WorkspaceSection></>;
 }

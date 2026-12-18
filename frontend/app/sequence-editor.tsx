@@ -5,6 +5,7 @@ import { apiBase, clipRequest, readLibrary, type SourceClip } from "./clip-libra
 import { AssemblyReview, type Assignment } from "./assembly-review";
 import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./guided-workspace";
 import { Badge, Banner, Details } from "./ui";
+import type { PreviewChoice } from "./grading-controls";
 
 type Slot = Assignment & { source_end_frame: number; output_start_frame: number; output_end_frame: number; source_hash: string | null };
 type Style = "every_1" | "every_2" | "every_4" | "strong" | "energy";
@@ -21,7 +22,7 @@ function spacing(m: Music) {
 }
 type Result = { status: "empty" | "incomplete" | "ready" | "stale"; sequence: Sequence | null; message: string | null };
 type Draft = { id: string; clip_id: string | null; start: string; duration: string; reference_start_frame?: number | null; reference_end_frame?: number | null };
-export type SequenceState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; duration?: number };
+export type SequenceState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; duration?: number; choices?: PreviewChoice[] };
 export const emptySequence: SequenceState = { revision: null, ready: false, dirty: false, busy: false };
 const integer = (n: unknown, min: number, max: number) => Number.isSafeInteger(n) && Number(n) >= min && Number(n) <= max;
 function parse(data: unknown): Result {
@@ -44,7 +45,9 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   const dirty = !!sequence && JSON.stringify(slots) !== JSON.stringify(drafts(sequence.slots));
   const revision = sequence?.revision ?? null;
   const ready = result?.status === "ready";
-  useEffect(() => { onState({ revision, ready, dirty, busy, duration: sequence ? sequence.output_frames / 30 : undefined }); }, [onState, revision, ready, dirty, busy, sequence]);
+  // Song projects have no Color section, so the framed preview takes its saved slots from here.
+  const choicesKey = song && sequence ? JSON.stringify(sequence.slots.filter(s => s.clip_id).map((s, i) => ({ key: `slot:${s.id}`, name: `Slot ${i + 1} · ${clips.find(c => c.id === s.clip_id)?.name ?? "footage"}`, clipId: s.clip_id!, slotId: s.id, start: s.source_start_frame / 30, end: s.source_end_frame / 30 }))) : "";
+  useEffect(() => { onState({ revision, ready, dirty, busy, duration: sequence ? sequence.output_frames / 30 : undefined, ...(choicesKey ? { choices: JSON.parse(choicesKey) } : {}) }); }, [onState, revision, ready, dirty, busy, sequence, choicesKey]);
   useWorkspaceReport("sequence", "cuts", busy ? "Working" : ready && !dirty ? "Ready" : error || result?.status === "stale" ? "Needs attention" : "Needs input", undefined, dirty);
   function restore(data: unknown) {
     setReview(null); const value = parse(data); setResult(value); setCut(savedCut(value.sequence?.music)); setSlots(drafts(value.sequence?.slots ?? [])); setSelected(previous => value.sequence?.slots.some(s => s.id === previous) ? previous : value.sequence?.slots[0]?.id ?? ""); setConfirm(false); setError("");
