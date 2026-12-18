@@ -122,6 +122,14 @@ it("replaces a song without deleting it first, and keeps it when the new one fai
   expect(screen.getByRole("button", { name: "Find the beats" })).toBeDisabled();
 });
 
+it("offers to find the beats again, not to retry, after the trim changed", async () => {
+  const changed = { operation_id: null, status: "failed", failure_code: "trim_changed", message: "The part of the song changed. Find the beats again.", blueprint: null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/song") ? ok({ status: "ready", song }) : ok(changed)));
+  render(<SongPanel projectId={pid} />);
+  expect(await screen.findByRole("button", { name: "Find the beats again" })).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("The part of the song changed. Find the beats again.");
+});
+
 it("offers to find the beats again when they predate cutting styles", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/song") ? ok({ status: "ready", song }) : ok(rhythm(true))));
   render(<SongPanel projectId={pid} />);

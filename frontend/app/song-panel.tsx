@@ -65,7 +65,7 @@ export function SongPanel({ projectId, onChange }: { projectId: string; onChange
     <p className="hint">MP3, WAV, M4A or AAC, up to 100 MiB and 10 minutes.</p>
     {song && <SongTrim key={`${song.sha256}:${songWindow(song).join("-")}`} projectId={projectId} song={song} hasBeats={beats.operation?.status === "ready"} onSaved={value => { setResult(value); beats.refresh(); onChange?.(); }} />}
     {song && <div className="song-beats">
-      <Button variant="primary" disabled={beats.starting || beats.operation?.status === "running" || (beats.operation?.status === "ready" && !outdated)} onClick={() => void beats.start()}>{beats.operation?.status === "failed" ? "Retry finding beats" : outdated ? "Find the beats again" : "Find the beats"}</Button>
+      <Button variant="primary" disabled={beats.starting || beats.operation?.status === "running" || (beats.operation?.status === "ready" && !outdated)} onClick={() => void beats.start()}>{beats.operation?.failure_code === "trim_changed" ? "Find the beats again" : beats.operation?.status === "failed" ? "Retry finding beats" : outdated ? "Find the beats again" : "Find the beats"}</Button>
       {beats.operation?.status === "running" && <Badge state="working" role="status">Finding the song’s beats…</Badge>}
       {beats.operation?.status === "ready" && rhythm && (rhythm.clear
         ? <Badge state="ready" role="status">{Math.round(rhythm.tempo_bpm)} BPM · {rhythm.beats.length} beats found</Badge>
