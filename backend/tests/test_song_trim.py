@@ -139,3 +139,29 @@ def test_a_10_s_window_mid_song_sets_beats_cuts_subtitles_and_audio(local, monke
     assert client.get(f"{base}/sequence").json()["status"] == "stale"
     assert client.get(f"{base}/audio").json()["status"] == "stale"
     assert json.dumps(client.get(f"{base}/render").json()["outdated"]) == "true"
+
+
+def test_a_trim_finds_its_beats_hearing_the_song_around_it(local, monkeypatch):
+    """A 10 s excerpt alone can fall under the detector's clarity (fk90's 5-15 s scored 0.49), so a
+    trim is analysed with up to 10 s of song either side and keeps only the beats inside it."""
+    import beats
+
+    client, directory, _ = local
+    pid, song = setup_song(client, directory, monkeypatch, seconds=30)
+    heard, analyze = [], beats.analyze
+
+    def spy(np, samples):
+        heard.append(len(samples) / beats.SR)
+        return analyze(np, samples)
+
+    monkeypatch.setattr(beats, "analyze", spy)
+    base = f"/api/projects/{pid}"
+    assert trim(client, pid, song, 6.25, 16.25).status_code == 200
+    assert client.post(f"{base}/song/rhythm").status_code == 202
+    rhythm = wait(client, f"{base}/song/rhythm")["blueprint"]
+    assert heard == [pytest.approx(26.25, abs=0.05)]  # 6.25 s before (all there is) + 10 s after.
+    assert rhythm["analyzed_seconds"] == pytest.approx(10, abs=0.05)
+    found = rhythm["rhythm"]["beats"]
+    assert len(found) == 20 and all(0 <= t < 10 for t in found)
+    assert found[0] == pytest.approx(0.25, abs=0.04)
+    assert len(rhythm["features"]["accent"]) == len(rhythm["features"]["energy"]) == 20

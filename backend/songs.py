@@ -32,6 +32,9 @@ STAGING = "song-staging"
 TOTAL_SECONDS = 120
 MAX_SECONDS = 600  # A song may run past the 120 s output; only a 120 s window of it is used.
 WINDOW_SECONDS = 120  # The longest part of a song a video uses: its first 120 s unless trimmed.
+# Song heard around a trim when finding its beats: one 10 s excerpt rarely reaches the detector's
+# clarity on its own (fk90's 5-15 s scores 0.49 against 0.5), so beats come from a wider stretch.
+CONTEXT_SECONDS = 10
 MIN_TRIM_SECONDS = 1
 # Upload extension -> the FFprobe format name its container must report.
 FORMATS = {".mp3": "mp3", ".wav": "wav", ".m4a": "mov", ".aac": "aac"}
@@ -398,6 +401,7 @@ def source(project_id, stop=None, deadline=None):
         "reference_operation_id": result.song.sha256,  # The lifecycle's source-generation token.
         "identity": identity(result.song),
         "window": window(result.song),
+        "duration": result.song.duration_seconds,
     }
 
 
@@ -415,20 +419,39 @@ def pipeline(current_source, directory, stop, deadline):
             )
         path = current_source["path"]
         start, end = current_source["window"]
+        identity = current_source["identity"]
+        # Untrimmed songs decode exactly their window, as before; a trim adds context both sides.
+        trimmed = identity.start_seconds is not None
+        lead = min(start, CONTEXT_SECONDS) if trimmed else 0.0
+        stop_at = min(current_source["duration"], end + CONTEXT_SECONDS) if trimmed else end
         samples = pacing_analysis.reference_audio(
-            np, path, directory, deadline, limit=MAX_SECONDS + 0.1, start=start, seconds=end - start
+            np,
+            path,
+            directory,
+            deadline,
+            limit=MAX_SECONDS + 0.1,
+            start=start - lead,
+            seconds=stop_at - start + lead,
         )
         if samples is None or not len(samples):
             raise engine.RetrievalFailure("audio_unavailable", "The song has no readable audio.")
         rhythm = beats.analyze(np, samples)
         accent, energy = beats.beat_features(np, samples, rhythm.beats)
-        identity = current_source["identity"]
+        if trimmed:
+            keep = [i for i, t in enumerate(rhythm.beats) if lead <= t < lead + end - start]
+            rhythm = rhythm.model_copy(
+                update={
+                    "beats": [round(rhythm.beats[i] - lead, 4) for i in keep],
+                    "clear": rhythm.clear and bool(keep),
+                }
+            )
+            accent, energy = [accent[i] for i in keep], [energy[i] for i in keep]
         if color.digest(path, stop, deadline, max_bytes=clips.MAX_FILE) != identity.media_sha256:
             raise ReferenceError(409, "source_changed", "The song changed during analysis.")
         return current_source, Blueprint(
             analyzed_at=projects.now(),
             source=identity,
-            analyzed_seconds=len(samples) / beats.SR,
+            analyzed_seconds=min(len(samples) / beats.SR - lead, end - start),
             rhythm=rhythm,
             features=Features(accent=accent, energy=energy),
         )
