@@ -183,3 +183,26 @@ it("opens a song project, which has no reference, while a reference project stil
   render(<Workspace />);
   expect(await screen.findByText("Invalid saved project response.")).toBeInTheDocument();
 });
+
+it("creates a song project from the same Start from choice as the main create screen", async () => {
+  const song = { ...first, id: "44444444-4444-4444-8444-444444444444", name: "My song", kind: "song", reference: null };
+  let created = false;
+  const fetchMock = vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/api/projects") && options.method === "POST") { created = true; return ok(song, 201); }
+    if (url.endsWith("/api/projects")) return ok(created ? [song] : []);
+    if (url.endsWith(`/api/projects/${song.id}`)) return ok(song);
+    return ok({ status: "empty", song: null });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<Workspace />);
+  expect(screen.getByRole("group", { name: "Start from" })).toBeVisible();
+  expect(screen.getByLabelText("TikTok video URL")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("radio", { name: "A song" }));
+  expect(screen.queryByLabelText("TikTok video URL")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My song" } });
+  fireEvent.submit(screen.getByRole("button", { name: "Create project" }).closest("form")!);
+  expect(await screen.findByRole("button", { name: "Song" })).toBeInTheDocument();
+  const post = fetchMock.mock.calls.find(([url, options]) => url.endsWith("/api/projects") && options?.method === "POST")!;
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ name: "My song", kind: "song" });
+  expect(window.location.search).toContain(song.id);
+});

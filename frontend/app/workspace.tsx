@@ -67,6 +67,8 @@ export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTa
   const [current, setCurrent] = useState<Project | null>(null);
   const [referenceUrl, setReferenceUrl] = useState<string | null>(null);
   const [name, setName] = useState("");
+  // The same start choice as the main create screen: a TikTok reference, or a song added in the Song section.
+  const [kind, setKind] = useState<"reference" | "song">("reference");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -139,8 +141,9 @@ export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTa
 
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!referenceUrl) return;
-    void mutate("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, reference_url: referenceUrl }) }, (data) => open(project(data).id));
+    if (kind === "reference" && !referenceUrl) return;
+    const body = kind === "song" ? { name, kind: "song" } : { name, reference_url: referenceUrl };
+    void mutate("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, (data) => open(project(data).id));
   }
 
   const switcher = <details className="project-switcher" open={!projectId}>
@@ -174,11 +177,16 @@ export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTa
       <p className="intro">Bring a reference look to your footage. Shape the colors, cuts and captions, then export your video.</p>
     </section>}
     {!projectId && <>
-      <ReferenceSelection key={newVersion} onSelectedChange={(id, url) => {
+      <fieldset className="create-kind" disabled={busy}><legend>Start from</legend>
+        <label><input type="radio" name="workspace-kind" checked={kind === "reference"} onChange={() => setKind("reference")} /> A TikTok reference</label>
+        <label><input type="radio" name="workspace-kind" checked={kind === "song"} onChange={() => setKind("song")} /> A song</label>
+      </fieldset>
+      {kind === "song" && <p className="hint">A song project: add the song and your clips in its Song and Media sections. Its beats set the cuts.</p>}
+      {kind === "reference" && <ReferenceSelection key={newVersion} onSelectedChange={(id, url) => {
         if (mutation.current) { generation.current++; mutation.current.abort(); mutation.current = null; setBusy(false); }
         setReferenceUrl(id && url ? url : null);
-      }} />
-      {referenceUrl && <form className="reference-section" onSubmit={create}>
+      }} />}
+      {(kind === "song" || referenceUrl) && <form className="reference-section" onSubmit={create}>
         <label htmlFor="project-name">Project name</label>
         <div className="reference-form-row"><input id="project-name" value={name} onChange={(event) => setName(event.target.value)} minLength={1} maxLength={80} required />
           <button className="button-primary" disabled={busy || !name.trim()} type="submit">{busy ? "Creating…" : "Create project"}</button></div>
