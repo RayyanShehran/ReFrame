@@ -38,14 +38,14 @@ export function ReanalysePacing({ projectId, onDone }: { projectId: string; onDo
     {!confirm && !running && !summary && <p className="hint">Looks for cuts, flashes and blurs again in the saved reference video. Nothing is downloaded.</p>}
     {confirm && <div role="group" aria-label="Confirm re-analysis">
       <p>Analyse the saved reference video again?</p>
-      <ul>
+      <ul className="list-disc space-y-1 pl-4">
         <li>Kept: your clips, audio, caption text and finished renders, and every slot whose cuts did not move.</li>
         <li>May reset: where cuts merged or moved, a slot takes the footage and framing of the shot that covers most of it. It can lose its own length and color match, or need footage again.</li>
         <li>Your last render is marked outdated if the slots change, and caption suggestions you have not applied need reading again.</li>
       </ul>
       {dirty && <Banner tone="warning" role="status">Save or discard your unsaved edits in {unsaved.join(", ")} first.</Banner>}
-      <Button variant="primary" disabled={dirty || starting} onClick={() => { setConfirm(false); void start(); }}>Confirm re-analysis</Button>
-      <Button onClick={() => setConfirm(false)}>Cancel</Button>
+      <div className="flex flex-wrap gap-2"><Button variant="primary" disabled={dirty || starting} onClick={() => { setConfirm(false); void start(); }}>Confirm re-analysis</Button>
+      <Button onClick={() => setConfirm(false)}>Cancel</Button></div>
     </div>}
     {running && <Badge state="working" role="status">Re-analysing the reference… Your current slots stay in use until it finishes.</Badge>}
     {operation?.status === "failed" && <Banner tone="danger" role="alert">Re-analysis failed: {operation.message || "it could not finish."} Your project was not changed. ({operation.failure_code})</Banner>}
@@ -53,7 +53,7 @@ export function ReanalysePacing({ projectId, onDone }: { projectId: string; onDo
     {summary && <div role="status">
       <p>{plural(summary.flashes, "flash", "flashes")} and {plural(summary.blurs, "blur")} found. {!summary.changed ? "The analysis was already up to date, so nothing changed."
         : summary.kept_slots + summary.changed_slots > 0 ? `${plural(summary.kept_slots, "slot")} kept, ${summary.changed_slots} rebuilt.` : ""}</p>
-      {summary.notes.length > 0 && <ul>{summary.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+      {summary.notes.length > 0 && <ul className="list-disc pl-4">{summary.notes.map(note => <li key={note}>{note}</li>)}</ul>}
     </div>}
     {pending && dirty && <Banner tone="warning" role="alert">The new slots are saved, but the editors still show the old ones because you have unsaved edits in {unsaved.join(", ")}. Slot and caption edits made on the old slots cannot be saved.
       <Button onClick={load}>Discard unsaved edits and load the new slots</Button></Banner>}
