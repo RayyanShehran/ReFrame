@@ -2,6 +2,20 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Blur transitions (Transitions PR2) — 2026-12-22
+
+A cut hidden in a quick vertical motion blur in the reference now gets the same blur in the render:
+the measured number of frames on each side of the cut, evenly strong, scaled to the output width.
+Pacing analysis stores the blurs in an optional blueprint field, the slots either side of the cut
+carry them, and each slot's own FFmpeg step draws them (`sdr-eq-mp4-v14`), under the captions. There
+is no schema or pacing-algorithm bump, and cut lists and slot counts are identical to main for all
+five e2e references. fk: 25 of the 26 blurs at detected cuts, 0 false; none in the other four. fk's
+render takes about 2 s longer (about 38 s instead of 36 s). [Method, limits and
+evidence](TRANSITIONS.md#blurs).
+
+**Follow-up for cut detection:** fk has five real cuts that neither detector finds, at frames 524,
+539, 553, 985 and 1027. All five are hidden in the same blur.
+
 ## Flash transitions (Transitions PR1) — 2026-12-21
 
 A flash between two shots in the reference (flat white, held or fading to black) is now one cut

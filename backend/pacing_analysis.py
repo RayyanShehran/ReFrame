@@ -7,7 +7,7 @@ import shutil
 import statistics
 import sys
 import time
-from functools import partial
+from functools import lru_cache, partial
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -42,6 +42,12 @@ FLASH_FLAT = 35  # Luma std: a flash frame is nearly one colour. Bright shots st
 FLASH_HOLD = 4  # Frames a white or black flash holds.
 FLASH_FADE = 30  # Frames a white flash may take to fade to black.
 FLASH_EXIT = 30  # Luma step out of a flash: a longer white or black stretch steps less.
+# Blurs at cuts (docs/TRANSITIONS.md), measured on the same gray frames.
+BLUR_FRAMES = 4  # Most blurred frames on one side of a cut; fk's have 1 or 2.
+BLUR_DROP = 0.4  # Sharpness left, on both sides. fk's blurs keep up to 0.29; other cuts 0.62+.
+BLUR_CONTRAST = 0.5  # Luma std left. Blurs keep 0.69+; a light leak or a flash washes it out.
+BLUR_VERTICAL = 0.75  # Vertical detail left relative to horizontal: 1 is an even blur.
+BLUR_FLOOR = 4  # Laplacian energy under which a tile of a sharp frame is too plain to judge.
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -71,6 +77,24 @@ class FlashEvent(Flash):
     next shot starts after it."""
 
     start_frame: int = Field(ge=1, le=3600, strict=True)
+
+
+class Blur(color.Schema):
+    """A vertical motion blur of even strength over a slot's first or last `frames` frames."""
+
+    frames: int = Field(ge=1, le=BLUR_FRAMES, strict=True)
+    # Gaussian sigma in pixels of a 720 px wide picture.
+    strength: float = Field(gt=0, le=40, allow_inf_nan=False)
+
+
+class BlurEvent(color.Schema):
+    """A blur across a detected cut: the last `before` frames before cut_frame, at 30 fps, and the
+    first `after` frames from it."""
+
+    cut_frame: int = Field(ge=1, le=3600, strict=True)
+    before: int = Field(ge=1, le=BLUR_FRAMES, strict=True)
+    after: int = Field(ge=1, le=BLUR_FRAMES, strict=True)
+    strength: float = Field(gt=0, le=40, allow_inf_nan=False)
 
 
 class Timings(color.Schema):
@@ -121,6 +145,8 @@ class Blueprint(color.Schema):
     timings: Timings = Field(default_factory=Timings)
     # Flashes at cuts; empty without the NumPy extra and in blueprints analyzed before them.
     flashes: list[FlashEvent] = Field(default_factory=list, max_length=100)
+    # Vertical motion blurs across cuts, likewise.
+    blurs: list[BlurEvent] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def consistent(self):
@@ -281,6 +307,95 @@ def flashes(means, stds, cut_frames):
     return found
 
 
+def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
+    """Vertical motion blurs across cuts, from the cut detector's gray frames (float32).
+
+    On each side, the frames touching the cut must keep under BLUR_DROP of the sharpness of the
+    next frames of their own shot. The median over a 4x4 grid decides, so a caption that appears
+    or vanishes does not count. A flash at the cut wins. Of cuts within SAME_CUT_FRAMES of each
+    other, one gets the blur.
+    """
+
+    @lru_cache(maxsize=64)
+    def detail(i):
+        """Per tile: the energy of the Laplacian and of its horizontal and vertical halves."""
+        f = frames[i]
+        x = 2 * f[1:-1, 1:-1] - f[1:-1, :-2] - f[1:-1, 2:]
+        y = 2 * f[1:-1, 1:-1] - f[:-2, 1:-1] - f[2:, 1:-1]
+        h, w = x.shape[0] // 4, x.shape[1] // 4
+        tiles = [(d[: 4 * h, : 4 * w] ** 2).reshape(4, h, 4, w) for d in (x + y, x, y)]
+        return np.stack([tile.mean(axis=(1, 3)).ravel() for tile in tiles])
+
+    def side(shot):
+        """(blurred frame count, first sharp frame) for a shot's frames ordered from the cut."""
+        for k in range(BLUR_FRAMES, 0, -1):
+            blurred, sharp = shot[:k], shot[k : k + 3]
+            if len(sharp) < 2:
+                continue
+            reference = np.median([detail(i) for i in sharp], axis=0)
+            textured = reference[0] > BLUR_FLOOR
+            if textured.sum() < 4:
+                continue
+            kept = [
+                np.median(detail(i)[:, textured] / np.maximum(reference[:, textured], 1e-3), axis=1)
+                for i in blurred
+            ]
+            left, horizontal, vertical = np.max(kept, axis=0)
+            contrast = np.median([frames[i].std() for i in sharp])
+            if (
+                left < BLUR_DROP
+                and vertical < BLUR_VERTICAL * horizontal
+                and min(frames[i].std() for i in blurred) >= BLUR_CONTRAST * contrast
+            ):
+                return k, sharp[0]
+        return None
+
+    near, reach = SAME_CUT_FRAMES, BLUR_FRAMES + 3
+    found, cuts = [], sorted(cut_frames)
+    for cut in cuts:
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        if found and cut - found[-1].cut_frame <= near:
+            continue
+        if any(
+            e.start_frame - near <= cut <= e.start_frame + e.frames + near for e in flash_events
+        ):
+            continue
+        first = max(0, cut - reach, *(c for c in cuts if c < cut - near))
+        last = min(len(frames), cut + reach, *(c for c in cuts if c > cut + near))
+        before = side(range(cut - 1, first - 1, -1))
+        after = side(range(cut, last)) if before else None
+        if before and after:
+            pairs = [(i, before[1]) for i in range(cut - before[0], cut)]
+            pairs += [(i, after[1]) for i in range(cut, cut + after[0])]
+            strength = statistics.median(blur_strength(np, frames[i], frames[j]) for i, j in pairs)
+            found.append(
+                BlurEvent(
+                    cut_frame=cut, before=before[0], after=after[0], strength=round(strength, 1)
+                )
+            )
+    return found
+
+
+def blur_strength(np, blurred, sharp):
+    """The vertical Gaussian sigma, in pixels of a 720 px wide picture, that leaves `sharp` with
+    the vertical detail of `blurred`. The two frames may differ by some camera motion."""
+    # Captions, usually in the lower part, stay sharp and would hide some of the blur.
+    blurred, sharp = (frame[: frame.shape[0] * 7 // 10] for frame in (blurred, sharp))
+    target = np.abs(np.diff(blurred, axis=0)).mean()
+    sigma = 0.0
+    while sigma < 8:
+        sigma += 0.05
+        reach = math.ceil(3 * sigma)
+        kernel = np.exp(-(np.arange(-reach, reach + 1) ** 2) / (2 * sigma**2))
+        kernel /= kernel.sum()
+        padded = np.pad(sharp, ((reach, reach), (0, 0)), mode="edge")
+        smooth = sum(k * padded[i : i + len(sharp)] for i, k in enumerate(kernel))
+        if np.abs(np.diff(smooth, axis=0)).mean() <= target:
+            break
+    return sigma * 720 / sharp.shape[1]
+
+
 def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, seconds=120):
     """Mono float samples at beats.SR of the first audio stream's `seconds` from `start` (the
     first 120 s by default), or None."""
@@ -322,26 +437,30 @@ def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, se
     return np.frombuffer(raw[: len(raw) // 4 * 4], np.float32)
 
 
-def detect_more(path, directory, deadline, timings):
-    """(detected cut frames, detector name, rhythm, (luma means, stds) per frame) with the optional
-    NumPy extra."""
+def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
+    """(detected cut frames, detector name, rhythm, flashes, blurs) with the optional NumPy
+    extra."""
     import camera_motion  # Imports reference_jobs, which routes analyses to this module.
 
     np = camera_motion.numpy()
     if np is None:
-        return [], "unavailable", None, ([], [])
+        return [], "unavailable", None, [], []
     # The camera-motion detector finds the dark and similar-looking cuts scdet misses.
     started = time.monotonic()
     frames = camera_motion.decode(path, directory, deadline)
     detected = camera_motion.cut_frames(np, frames, deadline)
-    levels = (frames.mean(axis=(1, 2)).tolist(), frames.std(axis=(1, 2)).tolist())
+    cuts = [round(t * 30) for t in merged_cuts(scdet_cuts, detected, duration)]
+    flash_events = flashes(
+        frames.mean(axis=(1, 2)).tolist(), frames.std(axis=(1, 2)).tolist(), cuts
+    )
+    blur_events = blurs(np, frames, cuts, flash_events, deadline)
     del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)
     started = time.monotonic()
     samples = reference_audio(np, path, directory, deadline)
     rhythm = beats.analyze(np, samples) if samples is not None and len(samples) else None
     timings.rhythm_seconds = round(time.monotonic() - started, 3)
-    return detected, "camera-motion-cuts-v2", rhythm, levels
+    return detected, "camera-motion-cuts-v2", rhythm, flash_events, blur_events
 
 
 def pipeline(current_source, directory, stop, deadline):
@@ -406,9 +525,10 @@ def pipeline(current_source, directory, stop, deadline):
         scdet_cuts, count = parse_detector(result.stdout, duration, stop, deadline)
         timings = Timings(scdet_seconds=round(time.monotonic() - began, 3))
         color.guard(stop, deadline)
-        detected, detector, rhythm, levels = detect_more(path, directory, deadline, timings)
+        detected, detector, rhythm, flash_events, blur_events = detect_more(
+            path, directory, deadline, timings, scdet_cuts, duration
+        )
         cuts = merged_cuts(scdet_cuts, detected, duration)
-        flash_events = flashes(*levels, [round(t * 30) for t in cuts])
         logger.info(
             "Pacing: %d scdet cuts, %d detected, %d shots; rhythm %s; scdet %.2f s, "
             "detector %.2f s, rhythm %.2f s",
@@ -456,6 +576,7 @@ def pipeline(current_source, directory, stop, deadline):
             rhythm=rhythm,
             timings=timings,
             flashes=flash_events,
+            blurs=blur_events,
         )
     except TimeoutError:
         raise engine.RetrievalFailure(

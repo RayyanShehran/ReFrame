@@ -1,5 +1,43 @@
 {
   "$defs": {
+    "BlurEvent": {
+      "additionalProperties": false,
+      "description": "A blur across a detected cut: the last `before` frames before cut_frame, at 30 fps, and the\nfirst `after` frames from it.",
+      "properties": {
+        "cut_frame": {
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Cut Frame",
+          "type": "integer"
+        },
+        "before": {
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Before",
+          "type": "integer"
+        },
+        "after": {
+          "maximum": 4,
+          "minimum": 1,
+          "title": "After",
+          "type": "integer"
+        },
+        "strength": {
+          "exclusiveMinimum": 0,
+          "maximum": 40,
+          "title": "Strength",
+          "type": "number"
+        }
+      },
+      "required": [
+        "cut_frame",
+        "before",
+        "after",
+        "strength"
+      ],
+      "title": "BlurEvent",
+      "type": "object"
+    },
     "ColorMetadata": {
       "additionalProperties": false,
       "properties": {
@@ -436,6 +474,14 @@
       },
       "maxItems": 100,
       "title": "Flashes",
+      "type": "array"
+    },
+    "blurs": {
+      "items": {
+        "$ref": "#/$defs/BlurEvent"
+      },
+      "maxItems": 1000,
+      "title": "Blurs",
       "type": "array"
     }
   },

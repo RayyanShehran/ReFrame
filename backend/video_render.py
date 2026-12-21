@@ -38,6 +38,7 @@ CAPTION_VERSION = "sdr-eq-mp4-v5"
 FRAMING_VERSION = "sdr-eq-mp4-v6"
 STYLE_VERSION = "sdr-eq-mp4-v7"
 ANIMATION_VERSION = "sdr-eq-mp4-v8"
+BLUR_VERSION = "sdr-eq-mp4-v14"
 FLASH_VERSION = "sdr-eq-mp4-v13"  # v9-v12 are the sequence, grading and camera-motion renders.
 TOTAL_SECONDS = 300
 MAX_BYTES = 100 * 1024 * 1024
@@ -247,7 +248,9 @@ def specification(
         grading=grade,
         framing=saved_framing,
         sequence=sequence,
-        renderer_version=FLASH_VERSION
+        renderer_version=BLUR_VERSION
+        if sequence and any(slot.blur_in or slot.blur_out for slot in sequence.slots)
+        else FLASH_VERSION
         if sequence and any(slot.flash for slot in sequence.slots)
         else motion_copy.ROTATION_RENDERER_VERSION
         if motion_copy.rotates(motion)
@@ -580,6 +583,32 @@ def grading_filter(spec, directory, clip_id=None, slot=None):
     )
 
 
+def blur_filter(slot, width, offset=0, frames=None):
+    """A vertical blur over a slot's `blur_in` first and `blur_out` last frames, even throughout.
+
+    `width` is the output's, which scales the strength. `offset` is the slot frame the rendered
+    range starts at and `frames` its length (a preview renders part of a slot). Returns "" when no
+    blurred frame is rendered.
+    """
+    frames = slot.duration_frames - offset if frames is None else frames
+    filters = []
+    for blur, start in (
+        (slot.blur_in, 0),
+        (slot.blur_out, slot.duration_frames - (slot.blur_out.frames if slot.blur_out else 0)),
+    ):
+        first = max(0, start - offset)
+        last = min(frames, start + blur.frames - offset) - 1 if blur else -1
+        if first > last:
+            continue
+        # yuv420p has half the rows in its colour planes, so they take half the strength.
+        filters += [
+            f"gblur=sigma=0:sigmaV={blur.strength * width / 720 / rows:.3f}:steps=3:planes={planes}"
+            f":enable='between(n,{first},{last})'"
+            for planes, rows in ((1, 1), (6, 2))
+        ]
+    return ",".join(["format=yuv420p", *filters]) if filters else ""
+
+
 def flash_filter(flash, duration, offset=0, frames=None):
     """A solid-colour fill per flash frame over a slot's last `flash.frames` of `duration` frames.
 
@@ -805,9 +834,9 @@ def assemble_sequence(
         )
         after = [grading_filter(spec, directory, slot.clip_id, slot)] + ([final] if final else [])
         samples = motion_copy.slot_samples(spec.camera_motion, binding_slot)
+        # Fit moves the image inside its bars; Fill moves the final canvas crop.
+        padded = not final.startswith("crop=")
         if samples:
-            # Fit moves the image inside its bars; Fill moves the final canvas crop.
-            padded = not final.startswith("crop=")
             moved, notice = motion_copy.motion_filter(
                 samples,
                 *(scale if padded else canvas),
@@ -816,6 +845,15 @@ def assemble_sequence(
             after.insert(1 if padded else len(after), moved)
             if notice:
                 logger.info("Slot %s: %s", slot.id, notice)
+        blur = blur_filter(
+            binding_slot,
+            canvas[0],
+            slot.source_start_frame - binding_slot.source_start_frame,
+            slot.duration_frames,
+        )
+        if blur:
+            # Inside any bars, like camera motion, and after it.
+            after.insert(len(after) - 1 if final and padded else len(after), blur)
         if binding_slot.flash:
             flash = flash_filter(
                 binding_slot.flash,

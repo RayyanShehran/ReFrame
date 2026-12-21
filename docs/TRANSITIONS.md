@@ -1,11 +1,12 @@
-# Transitions: flashes
+# Transitions: flashes and blurs
 
 Reference edits often cut through a flash: a few frames of flat white, sometimes fading to black,
 between two shots. Until this change both cut detectors cut at the flash's start, its end and
 sometimes in between. The flash then became 2–3 slots of 3–10 frames, each filled with ordinary
-footage. Now a flash is one cut plus a flash effect. Other transition types (blur, light leak,
-dissolve, black gap) are not recognised yet; see the recon notes in the e2e evidence
-(`evidence/transitions/recon.md`).
+footage. Now a flash is one cut plus a flash effect. A cut can also be hidden in a quick vertical
+motion blur; that blur is copied onto the slots either side of the cut ([below](#blurs)). Other
+transition types (light leak, dissolve, black gap) are not recognised yet; see the recon notes in
+the e2e evidence (`evidence/transitions/recon.md`).
 
 ## Detection (pacing analysis)
 
@@ -69,3 +70,72 @@ Tests: `test_pacing_analysis.py` (white, black and none cases, including the mea
 light leak, dark shot and ending black), `test_beat_slots.py` (one cut, the flash on the slot
 before it, kept through a reordering save) and `test_flash_render.py` (the filter string, partial
 previews, and the measured brightness of real FFmpeg output).
+
+## Blurs
+
+### Detection
+
+`pacing_analysis.blurs` runs on the same gray frames, so it also needs the NumPy extra. It only
+looks at cuts the pacing analysis already found, and never adds, moves or removes one. On each side
+of the cut it counts the frames touching the cut (1 to 4) that are blurred compared with the next
+three frames of the same shot:
+
+- **Sharpness** (Laplacian energy) is under 40% (`BLUR_DROP`), as the median over a 4x4 grid. The
+  comparison is with the same shot, so a soft or out-of-focus shot is not a blur. The grid keeps a
+  caption that appears or vanishes, which changes one or two tiles, from counting.
+- **Direction:** vertical detail falls clearly more than horizontal detail (`BLUR_VERTICAL`), so an
+  even or horizontal blur is not copied as a vertical one.
+- **Contrast** stays at 50% or more (`BLUR_CONTRAST`). A light leak or a flash washes it out.
+
+Both sides must pass. A flash at the same cut wins, and two candidates within 2 frames get one blur.
+
+The threshold sits in the measured gap. The least blurred of fk's 25 found blurs keeps 29%
+sharpness (0.11 under the threshold). The closest non-blur that is not a flash or a light leak keeps
+87% on its weaker side; the closest of any kind, a light leak in third, keeps 62% (0.22 over).
+
+Each event is stored in the blueprint's optional `blurs` list as `{cut_frame, before, after,
+strength}`. Strength is the vertical Gaussian sigma in pixels of a 720 px wide picture. As with
+flashes there is no pacing version bump, so a ready project gets blurs only after a fresh analysis.
+
+### Slots
+
+The slot before the cut gets `blur_out: {frames, strength}` and the slot after it `blur_in`. They
+follow a snapped or merged cut, stay with their slot's ID through a reordering save, and are
+shortened when the slot is too short (`blur_in` keeps its frames first). Slots without a blur
+serialize exactly as before.
+
+### Render
+
+In the slot's own FFmpeg step the frames get a vertical `gblur`, equally strong on each, after
+grading and camera motion and before any bars, flash or caption. The strength grows with the
+output's width. Previews of part of a slot keep the same frames. Sequences with a blur render as
+`sdr-eq-mp4-v14`; others keep their version and graph.
+
+### Limits
+
+- fk is the only reference with confirmed blurs. The thresholds are untested on other edits.
+- fk has 31 blurs; 25 are copied. The cut at 313/315 is detected twice, its first side keeps 43%
+  sharpness and it is missed. Five are at cuts neither detector finds (524, 539, 553, 985, 1027).
+- The flashes ending at 255 and 479 are followed by 2 blurred frames. The flash wins, so those are
+  not recreated.
+- Only vertical blurs are copied. Horizontal, even, zoom and spin blurs are ignored.
+- On almost flat footage the encoder takes a few frames to bring the faintest texture back after a
+  blur (about 0.2 of one gray level in the fk render).
+
+### Evidence — 2026-12-22
+
+In the e2e worktree, `evidence/transitions/blur/` (`measurements.md` first). Pacing was re-run for
+all five references on a copy of the e2e data, and slots were generated on main and on the branch.
+
+| Reference | Blurs | False | Slots main → branch |
+|---|---|---|---|
+| fk | 25 of 26 at detected cuts | 0 | 37 → 37 |
+| third | 0 | 0 | 23 → 23 |
+| fk90, handwritten, printed | 0 | 0 | 23, 19, 22, unchanged |
+
+Cut candidates, slots and flashes are identical to main for all five. The fk render was compared
+frame by frame with the same sequence rendered without its blurs: the planned frames, and only
+those, are blurred, apart from the encoder effect above. Rendering fk took 37.2-38.8 s with blurs
+(4 runs) and 35.0-37.4 s without (3 runs).
+
+Tests: `test_blur_detection.py`, `test_beat_slots.py` and `test_blur_render.py`.

@@ -10,11 +10,18 @@ from tests.test_video_render import prepared
 
 
 def generated(
-    client, directory, lengths, monkeypatch, music=("reference", 0.0), rhythm=None, flashes=()
+    client,
+    directory,
+    lengths,
+    monkeypatch,
+    music=("reference", 0.0),
+    rhythm=None,
+    flashes=(),
+    blurs=(),
 ):
     saved, _, _ = prepared(client, directory)
     pid = saved["id"]
-    seed_pacing(pid, lengths, sum(lengths) + 1, rhythm=rhythm, flashes=flashes)
+    seed_pacing(pid, lengths, sum(lengths) + 1, rhythm=rhythm, flashes=flashes, blurs=blurs)
     monkeypatch.setattr(sequences, "music", lambda project_id: music)
     response = client.post(f"/api/projects/{pid}/sequence/generate", json={"expected_revision": 0})
     assert response.status_code == 200, response.text
@@ -109,3 +116,59 @@ def test_a_flash_becomes_one_cut_and_ends_the_slot_before_it(local, monkeypatch)
     assert response.status_code == 200, response.text
     saved = response.json()["sequence"]["slots"]
     assert "flash" not in saved[0] and saved[1]["flash"]["frames"] == 15
+
+
+def blurred(sequence):
+    """(blur_in, blur_out) frames per slot, 0 without one."""
+    return [
+        tuple(slot.get(name, {"frames": 0})["frames"] for name in ("blur_in", "blur_out"))
+        for slot in sequence["slots"]
+    ]
+
+
+def test_a_blur_goes_on_both_slots_of_its_cut_and_moves_with_them(local, monkeypatch):
+    client, directory, _ = local
+    _, plain = generated(client, directory, (1, 1, 1), monkeypatch)
+    assert all("blur_in" not in slot and "blur_out" not in slot for slot in plain["slots"])
+    event = pacing.BlurEvent(cut_frame=30, before=1, after=2, strength=6.5)
+    pid, sequence = generated(client, directory, (1, 1, 1), monkeypatch, blurs=[event])
+    assert boundaries(sequence) == boundaries(plain)
+    assert blurred(sequence) == [(0, 1), (2, 0), (0, 0)]
+    assert sequence["slots"][0]["blur_out"] == {"frames": 1, "strength": 6.5}
+    # The editor saves slots without blurs: they stay with their slot's ID, shortened to fit.
+    slots = [
+        {key: slot[key] for key in ("id", "clip_id", "duration_frames", "source_start_frame")}
+        for slot in reversed(sequence["slots"])
+    ]
+    slots[1]["duration_frames"] = 1
+    response = client.post(
+        f"/api/projects/{pid}/sequence", json={"expected_revision": 1, "slots": slots}
+    )
+    assert response.status_code == 200, response.text
+    assert blurred(response.json()["sequence"]) == [(0, 0), (1, 0), (0, 1)]
+
+
+def test_blurs_follow_snapped_and_merged_cuts_and_yield_to_a_flash(local, monkeypatch):
+    client, directory, _ = local
+    event = pacing.BlurEvent(cut_frame=30, before=1, after=2, strength=6.5)
+    rhythm = clear([0.5 * k for k in range(1, 9)])
+    _, snapped = generated(
+        client, directory, (1, 1), monkeypatch, ("reference", 1 / 30), rhythm, blurs=[event]
+    )
+    assert boundaries(snapped) == [29]
+    assert blurred(snapped) == [(0, 1), (2, 0)]
+    # fk 813/814: one cut detected twice. The blur is at the first, the slots change at the second.
+    _, merged = generated(client, directory, (1, 1 / 30, 1), monkeypatch, blurs=[event])
+    assert boundaries(merged) == [31]
+    assert blurred(merged) == [(0, 1), (2, 0)]
+    flash = pacing.FlashEvent(type="white", start_frame=28, frames=2, peak=230)
+    _, both = generated(client, directory, (1, 1), monkeypatch, flashes=[flash], blurs=[event])
+    assert blurred(both) == [(0, 0), (0, 0)] and "flash" in both["slots"][0]
+
+
+def test_two_blurs_share_a_slot_too_short_for_both():
+    blur = pacing.Blur(frames=2, strength=6.5)
+    fitted = sequences.fitted_blurs(blur, blur, 3)
+    assert (fitted["blur_in"].frames, fitted["blur_out"].frames) == (2, 1)
+    assert sequences.fitted_blurs(blur, blur, 2)["blur_out"] is None
+    assert sequences.fitted_blurs(None, blur, 1)["blur_out"].frames == 1
