@@ -1,6 +1,7 @@
 import pytest
 
 import beats
+import pacing_analysis as pacing
 import projects
 import sequence as sequences
 from tests.test_edit_plan import seed_pacing
@@ -8,10 +9,12 @@ from tests.test_video_render import local as local  # noqa: F401
 from tests.test_video_render import prepared
 
 
-def generated(client, directory, lengths, monkeypatch, music=("reference", 0.0), rhythm=None):
+def generated(
+    client, directory, lengths, monkeypatch, music=("reference", 0.0), rhythm=None, flashes=()
+):
     saved, _, _ = prepared(client, directory)
     pid = saved["id"]
-    seed_pacing(pid, lengths, sum(lengths) + 1, rhythm=rhythm)
+    seed_pacing(pid, lengths, sum(lengths) + 1, rhythm=rhythm, flashes=flashes)
     monkeypatch.setattr(sequences, "music", lambda project_id: music)
     response = client.post(f"/api/projects/{pid}/sequence/generate", json={"expected_revision": 0})
     assert response.status_code == 200, response.text
@@ -81,3 +84,28 @@ def test_a_sequence_from_superseded_pacing_is_stale(local, monkeypatch):
             (pid,),
         )
     assert sequences.read(pid).status == "stale"
+
+
+def test_a_flash_becomes_one_cut_and_ends_the_slot_before_it(local, monkeypatch):
+    client, directory, _ = local
+    # 1 s, then the flash's 6-, 3- and 6-frame pieces (fk: white fading to black), then 1 s.
+    lengths = (1, 0.2, 0.1, 0.2, 1)
+    _, plain = generated(client, directory, lengths, monkeypatch)
+    assert [slot["duration_frames"] for slot in plain["slots"]] == [30, 6, 3, 6, 30]
+    assert all("flash" not in slot for slot in plain["slots"])
+    flash = pacing.FlashEvent(type="black", start_frame=30, frames=15, peak=239)
+    pid, sequence = generated(client, directory, lengths, monkeypatch, flashes=[flash])
+    assert [slot["duration_frames"] for slot in sequence["slots"]] == [45, 30]
+    assert sequence["slots"][0]["flash"] == {"type": "black", "frames": 15, "peak": 239}
+    assert "flash" not in sequence["slots"][1]
+    # The editor saves slots without flashes; the flash stays with its slot's ID.
+    slots = [
+        {key: slot[key] for key in ("id", "clip_id", "duration_frames", "source_start_frame")}
+        for slot in reversed(sequence["slots"])
+    ]
+    response = client.post(
+        f"/api/projects/{pid}/sequence", json={"expected_revision": 1, "slots": slots}
+    )
+    assert response.status_code == 200, response.text
+    saved = response.json()["sequence"]["slots"]
+    assert "flash" not in saved[0] and saved[1]["flash"]["frames"] == 15

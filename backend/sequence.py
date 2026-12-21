@@ -77,6 +77,16 @@ class Slot(Assignment):
     source_end_frame: int = Field(ge=1, le=7200, strict=True)
     output_start_frame: int = Field(ge=0, le=3600, strict=True)
     output_end_frame: int = Field(ge=1, le=3600, strict=True)
+    # A reference flash over the slot's last frames, before the next slot's cut.
+    flash: pacing_analysis.Flash | None = None
+
+    @model_serializer(mode="wrap")
+    def unset_flash(self, handler):
+        """Leave out an unset flash, so slots without one serialize as before."""
+        data = handler(self)
+        if data.get("flash") is None:
+            data.pop("flash", None)
+        return data
 
     @model_validator(mode="after")
     def coherent(self):
@@ -87,6 +97,8 @@ class Slot(Assignment):
             raise ValueError("Slot boundaries must match their duration.")
         if (self.clip_id is None) != (self.source_hash is None):
             raise ValueError("Assigned clips require a source hash.")
+        if self.flash and self.flash.frames > self.duration_frames:
+            raise ValueError("A flash must fit in its slot.")
         return self
 
 
@@ -337,13 +349,20 @@ def generate(project_id, request):
         blueprint.duration_seconds,
         blueprint.duration_seconds,
     )
+    cuts = [s.output_start_frame for s in segments[1:]]
+    # A flash's cuts become one, where the next shot starts; the flash ends the slot before it.
+    flashes = {}
+    for event in blueprint.flashes:
+        end = event.start_frame + event.frames
+        if end >= total:
+            continue
+        near = pacing_analysis.SAME_CUT_FRAMES
+        cuts = [c for c in cuts if not event.start_frame - near <= c <= end + near] + [end]
+        flashes[end] = pacing_analysis.Flash(**event.model_dump(include={"type", "frames", "peak"}))
+    cuts = sorted(set(cuts))
     # A 1-2 frame piece is a flash or detector jitter, not a shot: it joins the previous slot.
     # Montage shots of 3+ frames are the reference's rhythm and stay.
-    cuts = [
-        s.output_start_frame
-        for s in segments[1:]
-        if s.output_end_frame - s.output_start_frame >= beats.MIN_SLOT_FRAMES
-    ]
+    cuts = [c for c, after in zip(cuts, [*cuts[1:], total]) if after - c >= beats.MIN_SLOT_FRAMES]
     if cuts and cuts[0] < beats.MIN_SLOT_FRAMES:
         cuts.pop(0)  # A short first piece joins the next slot instead.
     mode, offset = music(project_id)
@@ -354,7 +373,9 @@ def generate(project_id, request):
     if clear and mode in {"reference", "mix"}:
         # The output plays reference audio from `offset`: its beats sit `offset` earlier.
         heard = [b - offset for b in rhythm.beats if b >= offset]
-        cuts, moved = beats.snap(cuts, rhythm.beats, heard, total)
+        snapped, moved = beats.snap(cuts, rhythm.beats, heard, total)
+        flashes = {new: flashes[old] for old, new in zip(cuts, snapped) if old in flashes}
+        cuts = snapped
     edges = [0, *cuts, total]
     previous = Sequence.model_validate_json(row["sequence"]) if row else None
     timestamp = projects.now()
@@ -373,6 +394,7 @@ def generate(project_id, request):
                 source_end_frame=end - start,
                 output_start_frame=start,
                 output_end_frame=end,
+                flash=fitted(flashes.get(end), end - start),
             )
             for start, end in zip(edges, edges[1:])
         ],
@@ -381,6 +403,13 @@ def generate(project_id, request):
     )
     write(project_id, sequence, request.expected_revision)
     return read(project_id)
+
+
+def fitted(flash, duration):
+    """The flash, shortened to a slot of `duration` frames when beat snapping shortened it."""
+    if flash and flash.frames > duration:
+        return flash.model_copy(update={"frames": duration})
+    return flash
 
 
 def deal(project_id, lengths):
@@ -506,6 +535,7 @@ def save(project_id, request):
         slots.append(
             Slot(
                 **assignment.model_dump(),
+                flash=fitted(old.flash, assignment.duration_frames) if old else None,
                 source_hash=source_hash,
                 source_end_frame=assignment.source_start_frame + assignment.duration_frames,
                 output_start_frame=cursor,
