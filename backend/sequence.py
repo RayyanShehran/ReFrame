@@ -79,13 +79,17 @@ class Slot(Assignment):
     output_end_frame: int = Field(ge=1, le=3600, strict=True)
     # A reference flash over the slot's last frames, before the next slot's cut.
     flash: pacing_analysis.Flash | None = None
+    # Reference blurs over the slot's first frames, after its cut, and last ones, before the next.
+    blur_in: pacing_analysis.Blur | None = None
+    blur_out: pacing_analysis.Blur | None = None
 
     @model_serializer(mode="wrap")
-    def unset_flash(self, handler):
-        """Leave out an unset flash, so slots without one serialize as before."""
+    def unset_effects(self, handler):
+        """Leave out unset effects, so slots without them serialize as before."""
         data = handler(self)
-        if data.get("flash") is None:
-            data.pop("flash", None)
+        for name in ("flash", "blur_in", "blur_out"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
     @model_validator(mode="after")
@@ -99,6 +103,9 @@ class Slot(Assignment):
             raise ValueError("Assigned clips require a source hash.")
         if self.flash and self.flash.frames > self.duration_frames:
             raise ValueError("A flash must fit in its slot.")
+        blurred = sum(blur.frames for blur in (self.blur_in, self.blur_out) if blur)
+        if blurred > self.duration_frames:
+            raise ValueError("Blurs must fit in their slot.")
         return self
 
 
@@ -365,6 +372,12 @@ def generate(project_id, request):
     cuts = [c for c, after in zip(cuts, [*cuts[1:], total]) if after - c >= beats.MIN_SLOT_FRAMES]
     if cuts and cuts[0] < beats.MIN_SLOT_FRAMES:
         cuts.pop(0)  # A short first piece joins the next slot instead.
+    # A blur belongs to the slot cut that stands for its reference cut; a flash there wins.
+    blurs = {}
+    for event in blueprint.blurs:
+        near = [c for c in cuts if abs(c - event.cut_frame) <= pacing_analysis.SAME_CUT_FRAMES]
+        if near and near[0] not in flashes:
+            blurs[near[0]] = event
     mode, offset = music(project_id)
     mode = request.audio_mode or mode
     rhythm = getattr(blueprint, "rhythm", None)
@@ -375,6 +388,7 @@ def generate(project_id, request):
         heard = [b - offset for b in rhythm.beats if b >= offset]
         snapped, moved = beats.snap(cuts, rhythm.beats, heard, total)
         flashes = {new: flashes[old] for old, new in zip(cuts, snapped) if old in flashes}
+        blurs = {new: blurs[old] for old, new in zip(cuts, snapped) if old in blurs}
         cuts = snapped
     edges = [0, *cuts, total]
     previous = Sequence.model_validate_json(row["sequence"]) if row else None
@@ -395,6 +409,9 @@ def generate(project_id, request):
                 output_start_frame=start,
                 output_end_frame=end,
                 flash=fitted(flashes.get(end), end - start),
+                **fitted_blurs(
+                    blur(blurs.get(start), "after"), blur(blurs.get(end), "before"), end - start
+                ),
             )
             for start, end in zip(edges, edges[1:])
         ],
@@ -405,11 +422,23 @@ def generate(project_id, request):
     return read(project_id)
 
 
-def fitted(flash, duration):
-    """The flash, shortened to a slot of `duration` frames when beat snapping shortened it."""
-    if flash and flash.frames > duration:
-        return flash.model_copy(update={"frames": duration})
-    return flash
+def fitted(effect, duration):
+    """The flash or blur, shortened to `duration` frames when beat snapping shortened its slot."""
+    if effect and effect.frames > duration:
+        return effect.model_copy(update={"frames": duration}) if duration else None
+    return effect
+
+
+def blur(event, side):
+    """The slot blur for the "before" or "after" side of a reference blur, if there is one."""
+    return event and pacing_analysis.Blur(frames=getattr(event, side), strength=event.strength)
+
+
+def fitted_blurs(blur_in, blur_out, duration):
+    """Both blurs of a slot of `duration` frames; the first keeps its frames when they collide."""
+    blur_in = fitted(blur_in, duration)
+    left = duration - (blur_in.frames if blur_in else 0)
+    return {"blur_in": blur_in, "blur_out": fitted(blur_out, left)}
 
 
 def deal(project_id, lengths):
@@ -536,6 +565,11 @@ def save(project_id, request):
             Slot(
                 **assignment.model_dump(),
                 flash=fitted(old.flash, assignment.duration_frames) if old else None,
+                **(
+                    fitted_blurs(old.blur_in, old.blur_out, assignment.duration_frames)
+                    if old
+                    else {}
+                ),
                 source_hash=source_hash,
                 source_end_frame=assignment.source_start_frame + assignment.duration_frames,
                 output_start_frame=cursor,
