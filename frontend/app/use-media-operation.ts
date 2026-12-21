@@ -12,8 +12,8 @@ export function useMediaOperation<T extends MediaOperation>(projectId: string, r
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [starting, setStarting] = useState(false);
-  const section: Section = route === "reference-media" || route === "song/rhythm" ? "reference" : route === "render" ? "export" : route === "transcription" ? "audio" : "style";
-  const labels: Record<string, string> = { "reference-media": "Retrieving reference…", "style-blueprint": "Analyzing reference colors…", "footage-color": "Analyzing footage colors…", pacing: "Analyzing reference pacing…", render: "Rendering video…", transcription: "Generating caption proposal…", "song/rhythm": "Finding the song’s beats…" };
+  const section: Section = route === "reference-media" || route === "song/rhythm" ? "reference" : route === "pacing/reanalysis" ? "cuts" : route === "render" ? "export" : route === "transcription" ? "audio" : "style";
+  const labels: Record<string, string> = { "reference-media": "Retrieving reference…", "style-blueprint": "Analyzing reference colors…", "footage-color": "Analyzing footage colors…", pacing: "Analyzing reference pacing…", "pacing/reanalysis": "Re-analysing the reference…", render: "Rendering video…", transcription: "Generating caption proposal…", "song/rhythm": "Finding the song’s beats…" };
   useWorkspaceReport(route, section, starting || operation?.status === "running" ? "Working" : error || operation?.status === "failed" ? "Needs attention" : operation?.status === "ready" ? "Ready" : "Needs input", labels[route] || "Processing…");
   const action = useRef<AbortController | null>(null);
   const generation = useRef(0);

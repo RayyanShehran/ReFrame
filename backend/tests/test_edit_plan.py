@@ -12,18 +12,14 @@ from tests.test_color_recipe import local as local  # noqa: F401
 from tests.test_color_recipe import seed_analyses
 
 
-def seed_pacing(
-    project_id, lengths=(1, 1, 1), footage_duration=4, rhythm=None, flashes=(), blurs=()
-):
-    with projects.database() as connection:
-        connection.execute("DELETE FROM pacing_operations WHERE project_id=?", (project_id,))
-    operation, source = pacing.begin_operation(project_id)
+def pacing_blueprint(source, lengths, rhythm=None, flashes=(), blurs=(), **changes):
+    """A synthetic pacing measurement with shots of `lengths` seconds."""
     boundaries = [0]
     for length in lengths:
         boundaries.append(boundaries[-1] + length)
-    blueprint = pacing.Blueprint(
+    return pacing.Blueprint(
         analyzed_at=projects.now(),
-        source=source["identity"],
+        source=source,
         tool_versions={"fixture": "synthetic timing"},
         duration_seconds=boundaries[-1],
         video_stream_index=0,
@@ -49,7 +45,17 @@ def seed_pacing(
         **({"rhythm": rhythm} if rhythm else {}),
         flashes=list(flashes),
         blurs=list(blurs),
+        **changes,
     )
+
+
+def seed_pacing(
+    project_id, lengths=(1, 1, 1), footage_duration=4, rhythm=None, flashes=(), blurs=()
+):
+    with projects.database() as connection:
+        connection.execute("DELETE FROM pacing_operations WHERE project_id=?", (project_id,))
+    operation, source = pacing.begin_operation(project_id)
+    blueprint = pacing_blueprint(source["identity"], lengths, rhythm, flashes, blurs)
     with projects.database() as connection:
         connection.execute(
             "UPDATE pacing_operations SET state='ready',blueprint=?,finished_at=? "

@@ -291,6 +291,8 @@ async def worker(
             import footage_analysis as color
         elif analysis == "pacing":
             import pacing_analysis as color
+        elif analysis == "reanalysis":
+            import reanalysis as color
         elif analysis == "song":
             import songs as color
         else:
@@ -423,6 +425,8 @@ async def start(
             import footage_analysis as color
         elif analysis == "pacing":
             import pacing_analysis as color
+        elif analysis == "reanalysis":
+            import reanalysis as color
         elif analysis == "song":
             import songs as color
         else:
@@ -434,7 +438,7 @@ async def start(
     async with start_lock:
         if project_id in closing:
             raise ReferenceError(409, "project_deleting", "Project deletion is in progress.")
-        if analysis == "generation":
+        if analysis in {"generation", "reanalysis"}:  # A finished one can run again.
             current = await projects.storage_call(read, project_id, True)
             if current.status != "running":
                 current = None

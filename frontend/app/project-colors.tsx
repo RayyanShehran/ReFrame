@@ -4,7 +4,7 @@ import { OptionalFeatures } from "./optional-features";
 import { Preparation } from "./preparation";
 import { WorkspaceSection } from "./guided-workspace";
 import { PacingBlueprint } from "./pacing-blueprint";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ColorRecipe } from "./color-recipe";
 import { ReferenceMedia } from "./reference-media";
 import { StyleBlueprint, type Blueprint } from "./style-blueprint";
@@ -20,6 +20,9 @@ export function colorDifferences(reference: Blueprint["color"], footage: Bluepri
 
 export function ProjectColors({ projectId, hasFootage, footageDuration = null, libraryKey = "", song = false }: { projectId: string; hasFootage: boolean; footageDuration?: number | null; libraryKey?: string; song?: boolean }) {
   const [mediaReady, setMediaReady] = useState(false), [songKey, setSongKey] = useState(0);
+  // A re-analysis saved new slots: load every editor again.
+  const [reanalysis, setReanalysis] = useState(0);
+  const reload = useCallback(() => setReanalysis(value => value + 1), []);
   const [reference, setReference] = useState<Blueprint | null>(null);
   const [footage, setFootage] = useState<Blueprint | null>(null);
   const ready = reference && footage && hasFootage;
@@ -35,7 +38,7 @@ export function ProjectColors({ projectId, hasFootage, footageDuration = null, l
   return <Preparation key={projectId} hasFootage={hasFootage}>
     <WorkspaceSection section="reference"><ReferenceMedia projectId={projectId} onReady={setMediaReady} showAnalysis={false} onColorChange={setReference} /></WorkspaceSection>
     <WorkspaceSection section="audio"><Details summary="Optional feature readiness"><OptionalFeatures key={projectId} projectId={projectId} /></Details></WorkspaceSection>
-    <ColorRecipe key={projectId} projectId={projectId} analysesReady={!!ready} sourceKey={`${hasFootage}-${mediaReady}-${libraryKey}`} footageDuration={footageDuration} />
+    <ColorRecipe key={`${projectId}-${reanalysis}`} projectId={projectId} analysesReady={!!ready} sourceKey={`${hasFootage}-${mediaReady}-${libraryKey}`} footageDuration={footageDuration} />
     <WorkspaceSection section="style">
     {mediaReady && <StyleBlueprint projectId={projectId} onChange={setReference} />}
     {hasFootage && <StyleBlueprint projectId={projectId} footage onChange={setFootage} />}
@@ -52,6 +55,6 @@ export function ProjectColors({ projectId, hasFootage, footageDuration = null, l
         <p className="hint">Differences describe sampled pixels and can reflect different scene content. They are not exposure stops, white-balance corrections or a ready-to-apply grade.</p></Details>
       </>}
     </section>
-    </WorkspaceSection><WorkspaceSection section="cuts">{mediaReady && <PacingBlueprint projectId={projectId} />}</WorkspaceSection>
+    </WorkspaceSection><WorkspaceSection section="cuts">{mediaReady && <PacingBlueprint projectId={projectId} onReanalysed={reload} />}</WorkspaceSection>
   </Preparation>;
 }

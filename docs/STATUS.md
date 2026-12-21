@@ -2,6 +2,17 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Re-analyse the reference in an existing project — 2026-12-22
+
+Customize > Cuts can analyse a finished reference again from the stored video, so projects analysed
+before flashes and blurs existed can get them. The old analysis stays in use until one transaction
+swaps in the new one; a failure or restart leaves the project as it was. Slots whose cuts did not
+move keep all the user's work, merged ones follow the slot that clearly maps, and the result says
+what was reset. An up-to-date project is not written to. No schema or pacing-algorithm bump, and
+nothing re-analyses by itself. On an fk project from before flashes: 44 → 37 slots, 4 flashes and
+25 blurs, the same as freshly generated slots. [What is kept and
+reset](TRANSITIONS.md#existing-projects-re-analyse).
+
 ## Blur transitions (Transitions PR2) — 2026-12-22
 
 A cut hidden in a quick vertical motion blur in the reference now gets the same blur in the render:

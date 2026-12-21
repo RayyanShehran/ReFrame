@@ -32,6 +32,7 @@ import generation
 import grading
 import pacing_analysis
 import projects
+import reanalysis
 import reference_jobs
 import reference_motion
 import sequence
@@ -196,6 +197,20 @@ async def analyze_pacing(project_id: str):
 @app.get("/api/projects/{project_id}/pacing", response_model=pacing_analysis.Operation)
 async def get_pacing(project_id: str):
     return await projects.storage_call(pacing_analysis.get_operation, project_id)
+
+
+@app.post(
+    "/api/projects/{project_id}/pacing/reanalysis",
+    response_model=reanalysis.Operation,
+    status_code=202,
+)
+async def reanalyze_pacing(project_id: str):
+    return await reference_jobs.start(project_id, analysis="reanalysis")
+
+
+@app.get("/api/projects/{project_id}/pacing/reanalysis", response_model=reanalysis.Operation)
+async def get_pacing_reanalysis(project_id: str):
+    return await projects.storage_call(reanalysis.get_operation, project_id)
 
 
 @app.get("/api/projects/{project_id}/song", response_model=songs.Result)

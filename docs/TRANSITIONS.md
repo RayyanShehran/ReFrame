@@ -26,8 +26,8 @@ slots are as before. A flash:
 Each event is stored in the pacing blueprint's optional `flashes` list as `{type, start_frame,
 frames, peak}`, where peak is luma 0–255. Blueprints saved before this change have none. The pacing
 algorithm version did not change, because a new version would mark every saved pacing result for
-re-analysis and make its slots stale. So a project whose pacing is already ready gets flashes only
-after a fresh analysis.
+re-analysis and make its slots stale. So a project whose pacing is already ready gets flashes and
+blurs only when the user [re-analyses it](#existing-projects-re-analyse).
 
 ## Slots (`sequence.generate`)
 
@@ -70,6 +70,41 @@ Tests: `test_pacing_analysis.py` (white, black and none cases, including the mea
 light leak, dark shot and ending black), `test_beat_slots.py` (one cut, the flash on the slot
 before it, kept through a reordering save) and `test_flash_render.py` (the filter string, partial
 previews, and the measured brightness of real FFmpeg output).
+
+## Existing projects: Re-analyse
+
+Customize > Cuts has a **Re-analyse** button under a finished reference analysis
+(`reanalysis.py`, POST/GET `/api/projects/{UUID}/pacing/reanalysis`). It measures the stored
+reference video again, with no download. Song projects do not have it; they keep "Find the beats
+again".
+
+The saved analysis stays in use while it runs. One transaction then replaces the analysis and
+updates everything bound to it. A failure, a restart or a deletion before that leaves the database
+as it was. The run itself is kept in memory only, so a restart also forgets its result message.
+A second request returns the running one. While a render or any other job runs, it is refused with
+`reference_busy`. If the cut detector did not run (no visual extra), it fails and the saved
+analysis stays.
+
+If the measurement is the same as the saved one, nothing is written. Otherwise:
+
+| | What happens |
+| --- | --- |
+| Slot with the same reference frame range | Keeps its id, so also its clip, start, length, place, framing and own color match. Only its flash and blurs change. |
+| Slot the user added or removed | Stays added or removed. |
+| Merged or moved slot | Follows the old slot that covers more than half of it: the same clip, the same source frame at the same reference frame, and its framing. Its own color match and custom length are reset. |
+| Merged or moved slot without such an old slot | Needs footage; the result names it. |
+| Captions | Text, timing and style never change. They follow the new slot revision when no kept slot moved in the output; otherwise they ask for the usual confirmation. |
+| Single-clip cut plan | Stays valid if the shot lengths are the same, otherwise stale. |
+| Clips, audio, camera motion, finished renders | Not touched. A render of the old slots is marked outdated. |
+
+Slots keep the audio mode and offset they were cut to. Slots that were already stale are left
+alone. Caption suggestions that were not applied yet become stale, as after any slot change.
+
+Evidence — 2026-12-22, e2e worktree, `evidence/reanalyse/`: fk from a database saved before
+flashes existed (44 slots, all with footage, 12 with framing, 2 with an own color match, captions).
+One click gave 4 flashes, 25 blurs and 37 slots in about 9 s: 32 slots kept, 5 rebuilt, one color
+match reset. The slots, flashes and blurs equal freshly generated ones. The render shows them. A
+second run left the database identical.
 
 ## Blurs
 
