@@ -528,6 +528,10 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
     flash_events = flashes(
         frames.mean(axis=(1, 2)).tolist(), frames.std(axis=(1, 2)).tolist(), cuts
     )
+    # Only adds cuts: the flashes and the cuts found so far stay as they are.
+    if hidden := hidden_cuts(np, frames, cuts, flash_events, deadline):
+        detected = sorted([*detected, *hidden])
+        cuts = sorted([*cuts, *hidden])
     blur_events = blurs(np, frames, cuts, flash_events, deadline)
     del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)
