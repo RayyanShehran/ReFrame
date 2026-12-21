@@ -339,18 +339,8 @@ def music(project_id):
     return settings.mode, settings.reference_offset_seconds
 
 
-def generate(project_id, request):
-    row = record(project_id)
-    check(row, request.expected_revision)
-    if row and not request.replace:
-        raise ReferenceError(
-            409, "sequence_exists", "Confirm regeneration before replacing saved slots and edits."
-        )
-    if projects.is_song(project_id):
-        return generate_song(project_id, request, row)
-    if request.style or request.min_shot_frames:
-        raise ReferenceError(409, "reference_project", "Cutting styles are for song projects.")
-    blueprint, binding = pacing_binding(project_id)
+def reference_slots(blueprint, mode, offset):
+    """(unassigned slots, Music, output frames) of a pacing blueprint for the output's audio."""
     segments, _, _, total = edit_plan.ranges(
         [s.duration_seconds for s in blueprint.shots],
         blueprint.duration_seconds,
@@ -378,8 +368,6 @@ def generate(project_id, request):
         near = [c for c in cuts if abs(c - event.cut_frame) <= pacing_analysis.SAME_CUT_FRAMES]
         if near and near[0] not in flashes:
             blurs[near[0]] = event
-    mode, offset = music(project_id)
-    mode = request.audio_mode or mode
     rhythm = getattr(blueprint, "rhythm", None)
     clear = bool(rhythm and rhythm.clear)
     moved = 0
@@ -391,30 +379,49 @@ def generate(project_id, request):
         blurs = {new: blurs[old] for old, new in zip(cuts, snapped) if old in blurs}
         cuts = snapped
     edges = [0, *cuts, total]
+    slots = [
+        Slot(
+            id=uuid.uuid4(),
+            duration_frames=end - start,
+            source_start_frame=0,
+            reference_start_frame=start,
+            reference_end_frame=end,
+            source_end_frame=end - start,
+            output_start_frame=start,
+            output_end_frame=end,
+            flash=fitted(flashes.get(end), end - start),
+            **fitted_blurs(
+                blur(blurs.get(start), "after"), blur(blurs.get(end), "before"), end - start
+            ),
+        )
+        for start, end in zip(edges, edges[1:])
+    ]
+    synced = Music(mode=mode, offset_seconds=offset, clear_beats=clear, moved_cuts=moved)
+    return slots, synced, total
+
+
+def generate(project_id, request):
+    row = record(project_id)
+    check(row, request.expected_revision)
+    if row and not request.replace:
+        raise ReferenceError(
+            409, "sequence_exists", "Confirm regeneration before replacing saved slots and edits."
+        )
+    if projects.is_song(project_id):
+        return generate_song(project_id, request, row)
+    if request.style or request.min_shot_frames:
+        raise ReferenceError(409, "reference_project", "Cutting styles are for song projects.")
+    blueprint, binding = pacing_binding(project_id)
+    mode, offset = music(project_id)
+    slots, synced, total = reference_slots(blueprint, request.audio_mode or mode, offset)
     previous = Sequence.model_validate_json(row["sequence"]) if row else None
     timestamp = projects.now()
     sequence = Sequence(
         revision=request.expected_revision + 1,
         pacing=binding,
-        music=Music(mode=mode, offset_seconds=offset, clear_beats=clear, moved_cuts=moved),
+        music=synced,
         output_frames=total,
-        slots=[
-            Slot(
-                id=uuid.uuid4(),
-                duration_frames=end - start,
-                source_start_frame=0,
-                reference_start_frame=start,
-                reference_end_frame=end,
-                source_end_frame=end - start,
-                output_start_frame=start,
-                output_end_frame=end,
-                flash=fitted(flashes.get(end), end - start),
-                **fitted_blurs(
-                    blur(blurs.get(start), "after"), blur(blurs.get(end), "before"), end - start
-                ),
-            )
-            for start, end in zip(edges, edges[1:])
-        ],
+        slots=slots,
         created_at=previous.created_at if previous else timestamp,
         updated_at=timestamp,
     )
