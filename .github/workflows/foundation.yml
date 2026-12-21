@@ -37,8 +37,8 @@ jobs:
           version: '0.12.20'
           python-version: '3.12'
           enable-cache: true
-      - run: uv sync --locked
-      - run: uv run --locked pytest
+      - run: uv sync --locked --extra visual
+      - run: uv run --locked pytest -rs
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
 
