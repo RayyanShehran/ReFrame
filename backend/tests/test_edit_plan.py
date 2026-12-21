@@ -12,7 +12,7 @@ from tests.test_color_recipe import local as local  # noqa: F401
 from tests.test_color_recipe import seed_analyses
 
 
-def seed_pacing(project_id, lengths=(1, 1, 1), footage_duration=4, rhythm=None):
+def seed_pacing(project_id, lengths=(1, 1, 1), footage_duration=4, rhythm=None, flashes=()):
     with projects.database() as connection:
         connection.execute("DELETE FROM pacing_operations WHERE project_id=?", (project_id,))
     operation, source = pacing.begin_operation(project_id)
@@ -45,6 +45,7 @@ def seed_pacing(project_id, lengths=(1, 1, 1), footage_duration=4, rhythm=None):
         color_metadata=color.inspect_colors({}),
         interpretation_limits=pacing.LIMITS,
         **({"rhythm": rhythm} if rhythm else {}),
+        flashes=list(flashes),
     )
     with projects.database() as connection:
         connection.execute(

@@ -38,6 +38,7 @@ CAPTION_VERSION = "sdr-eq-mp4-v5"
 FRAMING_VERSION = "sdr-eq-mp4-v6"
 STYLE_VERSION = "sdr-eq-mp4-v7"
 ANIMATION_VERSION = "sdr-eq-mp4-v8"
+FLASH_VERSION = "sdr-eq-mp4-v13"  # v9-v12 are the sequence, grading and camera-motion renders.
 TOTAL_SECONDS = 300
 MAX_BYTES = 100 * 1024 * 1024
 TEMP_BUDGET = 120 * 1024 * 1024
@@ -246,7 +247,9 @@ def specification(
         grading=grade,
         framing=saved_framing,
         sequence=sequence,
-        renderer_version=motion_copy.ROTATION_RENDERER_VERSION
+        renderer_version=FLASH_VERSION
+        if sequence and any(slot.flash for slot in sequence.slots)
+        else motion_copy.ROTATION_RENDERER_VERSION
         if motion_copy.rotates(motion)
         else motion_copy.RENDERER_VERSION
         if motion_copy.applies(motion)
@@ -577,6 +580,29 @@ def grading_filter(spec, directory, clip_id=None, slot=None):
     )
 
 
+def flash_filter(flash, duration, offset=0, frames=None):
+    """A solid-colour fill per flash frame over a slot's last `flash.frames` of `duration` frames.
+
+    `white` holds `peak`; `black` fades linearly from `peak` to black. `offset` is the slot frame
+    the rendered range starts at and `frames` its length (a preview renders part of a slot).
+    Returns "" when no flash frame is rendered.
+    """
+    frames = duration - offset if frames is None else frames
+    boxes = []
+    for k in range(flash.frames):
+        n = duration - flash.frames + k - offset
+        if not 0 <= n < frames:
+            continue
+        fading = flash.type == "black" and flash.frames > 1
+        level = (
+            round(flash.peak * (flash.frames - 1 - k) / (flash.frames - 1))
+            if fading
+            else flash.peak
+        )
+        boxes.append(f"drawbox=c=0x{level:02x}{level:02x}{level:02x}:t=fill:enable='eq(n,{n})'")
+    return ",".join(boxes)
+
+
 def whole_video_filter(resize, values, grade_filter=None):
     return f"setpts=PTS-STARTPTS,{resize},{grade_filter or color_filter(values)},fps=30:round=near"
 
@@ -790,6 +816,14 @@ def assemble_sequence(
             after.insert(1 if padded else len(after), moved)
             if notice:
                 logger.info("Slot %s: %s", slot.id, notice)
+        if binding_slot.flash:
+            flash = flash_filter(
+                binding_slot.flash,
+                binding_slot.duration_frames,
+                slot.source_start_frame - binding_slot.source_start_frame,
+                slot.duration_frames,
+            )
+            after += [flash] if flash else []
         graph = (
             f"[0:{video['index']}]setpts=PTS-STARTPTS,fps=30:round=near,"
             f"trim=start_frame={slot.source_start_frame}:end_frame={slot.source_end_frame},"

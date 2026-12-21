@@ -17,7 +17,7 @@ SQLite schema **18**, sequence schema **1**, method **reference-slots-30fps-v1**
 - GET suffix `/video`: generated storage path, source hash/size validation, no-store, framework Range support and lock through serving. No arbitrary user paths or public-directory media.
 - GET `/api/projects/{id}/sequence`: empty/incomplete/ready/stale plus saved settings.
 - POST suffix `/generate`: `expected_revision`, explicit `replace` for existing slots. No random/AI assignments.
-- POST `/sequence`: `expected_revision`, ordered slots `{id, duration_frames, clip_id|null, source_start_frame}`. Hashes/end/output bounds are derived on the server. Duplicate IDs, invalid/too-short ranges and >120-second totals fail; revision conflict retains the client's draft.
+- POST `/sequence`: `expected_revision`, ordered slots `{id, duration_frames, clip_id|null, source_start_frame}`. Hashes/end/output bounds are derived on the server, and a slot's `flash` ([TRANSITIONS.md](TRANSITIONS.md)) is kept by slot ID. Duplicate IDs, invalid/too-short ranges and >120-second totals fail; revision conflict retains the client's draft.
 - POST `/render`: `expected_sequence_revision` selects sequence, mutually exclusive with `expected_plan_revision`; existing recipe/audio/caption/framing revisions still apply.
 - Caption Save uses `mode: sequence` and `expected_sequence_revision`. Source/timing changes preserve text and require explicit rebind; automatic proposals require current output audio/timeline. Changing color/framing does not change manual cue time.
 

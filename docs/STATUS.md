@@ -2,6 +2,17 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Flash transitions (Transitions PR1) — 2026-12-21
+
+A flash between two shots in the reference (flat white, held or fading to black) is now one cut
+plus a flash effect on the slot before it, instead of 2–3 slivers of footage. Pacing analysis stores
+the flashes in an optional blueprint field. Generation collapses their cuts, and the render draws
+the flash in that slot's own FFmpeg step (`sdr-eq-mp4-v13`). There is no schema or pacing-algorithm
+bump: old blueprints and sequences behave exactly as before, and existing ready pacing gets flashes
+only after a fresh analysis. On the e2e references, fk has 4 flashes (44 → 37 slots) and third has
+3 (25 → 23); fk90, handwritten and printed are identical to main. In the rendered fk video each
+flash frame is within 2.4 luma of the plan. [Method, limits and evidence](TRANSITIONS.md).
+
 ## Song mode polish (Song mode PR4) — 2026-12-18
 
 Song projects now have one-click **Generate video** (beats, slots every 2 beats, 9:16, song audio,
