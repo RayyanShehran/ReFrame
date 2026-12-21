@@ -708,6 +708,8 @@ def recover(*, component=None):
         if row["state"] == "ready":
             module.get_operation(row["project_id"])
     known = {row["operation_id"] for row in rows}
+    if any(not row["cleanup_safe"] for row in rows):
+        return  # A quarantined re-analysis's staging is not in the table; keep it for review.
     for directory in root.iterdir():
         try:
             projects.identifier(directory.name)
