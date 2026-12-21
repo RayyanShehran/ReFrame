@@ -140,6 +140,54 @@ def test_sorted_unique_interior_boundaries_and_candidate_cap():
     assert error.value.code == "cut_limit"
 
 
+def levels(*runs):
+    """Per-frame (means, stds) from (mean, std, frames) runs."""
+    means = [m for m, _, n in runs for _ in range(n)]
+    return means, [d for _, d, n in runs for _ in range(n)]
+
+
+def test_film_burn_between_shots_is_one_white_flash():
+    # third 1084: two frames of flat overexposed white between two shots (measured luma).
+    means, stds = levels((102, 68, 10), (234, 8, 1), (207, 6, 1), (199, 27, 1), (94, 47, 10))
+    assert pacing.flashes(means, stds, [10, 13]) == [
+        pacing.FlashEvent(type="white", start_frame=10, frames=3, peak=234)
+    ]
+
+
+def test_white_flash_fading_to_black_is_one_black_flash():
+    # fk 241: a hard cut to white that fades linearly to black, then a hard cut in.
+    fade = [(round(239 - 17 * k), 8, 1) for k in range(15)]
+    means, stds = levels((70, 72, 10), *fade, (47, 57, 10))
+    assert pacing.flashes(means, stds, [10, 13, 25]) == [
+        pacing.FlashEvent(type="black", start_frame=10, frames=15, peak=239)
+    ]
+    # A quick dip to black between shots is a black flash peaking at its black.
+    means, stds = levels((90, 50, 10), (6, 3, 2), (100, 45, 10))
+    assert pacing.flashes(means, stds, [12]) == [
+        pacing.FlashEvent(type="black", start_frame=10, frames=2, peak=6)
+    ]
+
+
+def test_shots_leaks_black_stretches_and_flashes_away_from_cuts_are_not_flashes():
+    cases = [
+        ((60, 40, 10), (230, 45, 30)),  # A bright but textured shot (fk90's yellow close-ups).
+        ((70, 40, 10), (240, 10, 8), (100, 40, 10)),  # White held too long for a flash.
+        ((136, 55, 10), (197, 13, 1), (226, 5, 1), (215, 14, 1), (164, 37, 10)),  # Light leak.
+        ((114, 37, 10), (11, 3, 20)),  # Cut into a long dark shot (handwritten 366).
+        ((95, 57, 10), (0, 0, 24)),  # Cut to black at the end (third 1138).
+    ]
+    for runs in cases:
+        assert pacing.flashes(*levels(*runs), [10]) == []
+    # The flash shape at a cut is one, away from any cut candidate it is not.
+    means, stds = levels((102, 68, 10), (234, 8, 2), (94, 47, 10))
+    assert len(pacing.flashes(means, stds, [12])) == 1
+    assert pacing.flashes(means, stds, [20]) == []
+
+
+def test_flashes_default_to_none_in_blueprints_saved_before_them():
+    assert pacing.Blueprint.model_fields["flashes"].default_factory() == []
+
+
 def test_failure_retry_migration_and_hash_invalidation_preserve_color(local, tmp_path, monkeypatch):
     client, saved = prepared(local, tmp_path)
     color_url = f"/api/projects/{saved['id']}/style-blueprint"

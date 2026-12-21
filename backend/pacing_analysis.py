@@ -34,6 +34,14 @@ THRESHOLD = 10
 MAX_CUTS = 1000
 OUTPUT_LIMIT = 1024 * 1024
 TEMP_BUDGET = color.TEMP_BUDGET
+# Flashes (docs/TRANSITIONS.md), on the cut detector's gray frames (full-range luma, 0-255).
+FLASH_JUMP = 75  # Luma step into a flash. third's light leak steps 61; its film burns 86+.
+FLASH_WHITE = 150
+FLASH_DARK = 20
+FLASH_FLAT = 35  # Luma std: a flash frame is nearly one colour. Bright shots stay above it.
+FLASH_HOLD = 4  # Frames a white or black flash holds.
+FLASH_FADE = 30  # Frames a white flash may take to fade to black.
+FLASH_EXIT = 30  # Luma step out of a flash: a longer white or black stretch steps less.
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -47,6 +55,22 @@ class Shot(color.Schema):
     start_seconds: Seconds
     end_seconds: PositiveSeconds
     duration_seconds: PositiveSeconds
+
+
+class Flash(color.Schema):
+    """A flash covering a slot's last `frames` frames: `white` holds `peak` (luma 0-255); `black`
+    fades linearly from `peak` to black."""
+
+    type: Literal["white", "black"]
+    frames: int = Field(ge=1, le=FLASH_HOLD + FLASH_FADE, strict=True)
+    peak: int = Field(ge=0, le=255, strict=True)
+
+
+class FlashEvent(Flash):
+    """A flash in the reference: frames start_frame .. start_frame + frames - 1 at 30 fps; the
+    next shot starts after it."""
+
+    start_frame: int = Field(ge=1, le=3600, strict=True)
 
 
 class Timings(color.Schema):
@@ -95,6 +119,8 @@ class Blueprint(color.Schema):
     cut_detector: Literal["camera-motion-cuts-v2", "unavailable"] = "unavailable"
     rhythm: beats.Rhythm | None = None
     timings: Timings = Field(default_factory=Timings)
+    # Flashes at cuts; empty without the NumPy extra and in blueprints analyzed before them.
+    flashes: list[FlashEvent] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
     def consistent(self):
@@ -207,6 +233,54 @@ def merged_cuts(scdet_cuts, detected_frames, duration):
     return sorted(set(scdet_cuts) | set(added))
 
 
+def flashes(means, stds, cut_frames):
+    """Flash events at cuts from per-frame luma means and stds (30 fps from the reference start).
+
+    A flash jumps by FLASH_JUMP into a flat white or black frame and holds up to FLASH_HOLD
+    frames; a white one may then fade to black (type `black`, peak its white). It must end in a
+    FLASH_EXIT step before the last frame and have a cut candidate within SAME_CUT_FRAMES of it.
+    """
+    found, count, i = [], len(means), 1
+    while i < count:
+        if stds[i] >= FLASH_FLAT:
+            i += 1
+            continue
+        white = means[i] > FLASH_WHITE and means[i] - means[i - 1] >= FLASH_JUMP
+        black = means[i] < FLASH_DARK and means[i - 1] - means[i] >= FLASH_JUMP
+        if not white and not black:
+            i += 1
+            continue
+        held = (lambda k: means[k] > FLASH_WHITE) if white else (lambda k: means[k] < FLASH_DARK)
+        end = i + 1
+        while end < count and end - i < FLASH_HOLD and held(end) and stds[end] < FLASH_FLAT:
+            end += 1
+        kind = "white" if white else "black"
+        if white:
+            fade = end
+            while (
+                fade < count
+                and fade - end < FLASH_FADE
+                and stds[fade] < FLASH_FLAT
+                and means[fade] < means[fade - 1] - 5
+            ):
+                fade += 1
+            if fade > end and means[fade - 1] < FLASH_DARK:
+                kind, end = "black", fade
+        exits = end < count and abs(means[end] - means[end - 1]) >= FLASH_EXIT
+        if exits and any(i - SAME_CUT_FRAMES <= cut <= end + SAME_CUT_FRAMES for cut in cut_frames):
+            levels = means[i:end]
+            found.append(
+                FlashEvent(
+                    type=kind,
+                    start_frame=i,
+                    frames=end - i,
+                    peak=round(max(levels) if white else min(levels)),
+                )
+            )
+        i = end
+    return found
+
+
 def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, seconds=120):
     """Mono float samples at beats.SR of the first audio stream's `seconds` from `start` (the
     first 120 s by default), or None."""
@@ -249,23 +323,25 @@ def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, se
 
 
 def detect_more(path, directory, deadline, timings):
-    """(detected cut frames, detector name, rhythm) with the optional NumPy extra."""
+    """(detected cut frames, detector name, rhythm, (luma means, stds) per frame) with the optional
+    NumPy extra."""
     import camera_motion  # Imports reference_jobs, which routes analyses to this module.
 
     np = camera_motion.numpy()
     if np is None:
-        return [], "unavailable", None
+        return [], "unavailable", None, ([], [])
     # The camera-motion detector finds the dark and similar-looking cuts scdet misses.
     started = time.monotonic()
-    detected = camera_motion.cut_frames(
-        np, camera_motion.decode(path, directory, deadline), deadline
-    )
+    frames = camera_motion.decode(path, directory, deadline)
+    detected = camera_motion.cut_frames(np, frames, deadline)
+    levels = (frames.mean(axis=(1, 2)).tolist(), frames.std(axis=(1, 2)).tolist())
+    del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)
     started = time.monotonic()
     samples = reference_audio(np, path, directory, deadline)
     rhythm = beats.analyze(np, samples) if samples is not None and len(samples) else None
     timings.rhythm_seconds = round(time.monotonic() - started, 3)
-    return detected, "camera-motion-cuts-v2", rhythm
+    return detected, "camera-motion-cuts-v2", rhythm, levels
 
 
 def pipeline(current_source, directory, stop, deadline):
@@ -330,8 +406,9 @@ def pipeline(current_source, directory, stop, deadline):
         scdet_cuts, count = parse_detector(result.stdout, duration, stop, deadline)
         timings = Timings(scdet_seconds=round(time.monotonic() - began, 3))
         color.guard(stop, deadline)
-        detected, detector, rhythm = detect_more(path, directory, deadline, timings)
+        detected, detector, rhythm, levels = detect_more(path, directory, deadline, timings)
         cuts = merged_cuts(scdet_cuts, detected, duration)
+        flash_events = flashes(*levels, [round(t * 30) for t in cuts])
         logger.info(
             "Pacing: %d scdet cuts, %d detected, %d shots; rhythm %s; scdet %.2f s, "
             "detector %.2f s, rhythm %.2f s",
@@ -378,6 +455,7 @@ def pipeline(current_source, directory, stop, deadline):
             cut_detector=detector,
             rhythm=rhythm,
             timings=timings,
+            flashes=flash_events,
         )
     except TimeoutError:
         raise engine.RetrievalFailure(

@@ -72,6 +72,46 @@
       "title": "ColorMetadata",
       "type": "object"
     },
+    "FlashEvent": {
+      "additionalProperties": false,
+      "description": "A flash in the reference: frames start_frame .. start_frame + frames - 1 at 30 fps; the\nnext shot starts after it.",
+      "properties": {
+        "type": {
+          "enum": [
+            "white",
+            "black"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "frames": {
+          "maximum": 34,
+          "minimum": 1,
+          "title": "Frames",
+          "type": "integer"
+        },
+        "peak": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Peak",
+          "type": "integer"
+        },
+        "start_frame": {
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Start Frame",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "frames",
+        "peak",
+        "start_frame"
+      ],
+      "title": "FlashEvent",
+      "type": "object"
+    },
     "OtherCategories": {
       "additionalProperties": false,
       "properties": {
@@ -389,6 +429,14 @@
     },
     "timings": {
       "$ref": "#/$defs/Timings"
+    },
+    "flashes": {
+      "items": {
+        "$ref": "#/$defs/FlashEvent"
+      },
+      "maxItems": 100,
+      "title": "Flashes",
+      "type": "array"
     }
   },
   "required": [
