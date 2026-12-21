@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback } from "react";
+import { ReanalysePacing } from "./reanalyse-pacing";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { Badge, Banner, Details } from "./ui";
 
@@ -51,9 +53,11 @@ function parse(data: unknown): Operation {
   return operation;
 }
 
-export function PacingBlueprint({ projectId }: { projectId: string }) {
-  const { operation, error, starting, start } = useMediaOperation(projectId, "pacing", parse);
+/** `onReanalysed` (Customize only) adds the Re-analyse button to a finished analysis. */
+export function PacingBlueprint({ projectId, onReanalysed }: { projectId: string; onReanalysed?: () => void }) {
+  const { operation, error, starting, start, refresh } = useMediaOperation(projectId, "pacing", parse);
   const b = operation?.blueprint;
+  const reanalysed = useCallback(() => { refresh(); onReanalysed?.(); }, [refresh, onReanalysed]);
   return <section className="reference-section" aria-label="Style Blueprint — estimated cuts and pacing">
     <h3>Optional reference pacing</h3>
     <p className="panel-scope">Optional for whole-clip export.</p>
@@ -65,6 +69,7 @@ export function PacingBlueprint({ projectId }: { projectId: string }) {
     {operation && ["idle", "failed"].includes(operation.status) && <button className="button-primary" disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : operation.status === "failed" ? "Retry pacing analysis" : "Analyze pacing"}</button>}
     {operation?.status === "ready" && b && <>
       <Badge state="ready" role="status">Estimated cuts and pacing are ready and saved locally.</Badge>
+      {onReanalysed && <ReanalysePacing projectId={projectId} onDone={reanalysed} />}
       <Details summary="Estimated pacing measurements and method"><dl className="clip-details">
         <dt>Estimated cut count</dt><dd>{b.estimated_cut_count}</dd>
         <dt>Estimated shot count</dt><dd>{b.shot_count}</dd>
