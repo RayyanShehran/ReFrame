@@ -48,6 +48,9 @@ BLUR_DROP = 0.4  # Sharpness left, on both sides. fk's blurs keep up to 0.29; ot
 BLUR_CONTRAST = 0.5  # Luma std left. Blurs keep 0.69+; a light leak or a flash washes it out.
 BLUR_VERTICAL = 0.75  # Vertical detail left relative to horizontal: 1 is an even blur.
 BLUR_FLOOR = 4  # Laplacian energy under which a tile of a sharp frame is too plain to judge.
+# A cut hidden by a blur: how much more the picture changes across the blur than next to it.
+# fk's six hidden cuts score 0.34+; 10,136 places inside single shots of five references, 0.24-.
+HIDDEN_CUT = 0.29
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -347,6 +350,74 @@ def blur_side(np, frames):
     return side
 
 
+def at_flash(cut, flash_events):
+    return any(
+        e.start_frame - SAME_CUT_FRAMES <= cut <= e.start_frame + e.frames + SAME_CUT_FRAMES
+        for e in flash_events
+    )
+
+
+def hidden_cuts(np, frames, cut_frames, flash_events=(), deadline=math.inf):
+    """First frames of new shots inside short vertical blurs, away from the known cuts.
+
+    A blur alone is not a cut: the sharp frames around it must also differ by HIDDEN_CUT more
+    than frames as far apart on either side of it do, so a camera or person that keeps moving
+    fast does not count. The cut is the largest step inside the blur.
+    """
+    import camera_motion  # Imports reference_jobs, which routes analyses to this module.
+
+    side, reach = blur_side(np, frames), BLUR_FRAMES + 3
+    bounds = [0, *sorted(cut_frames), len(frames)]
+
+    @lru_cache(maxsize=16)
+    def outlines(i):
+        h, w = (size // 3 for size in frames[i].shape)
+        small = frames[i][: 3 * h, : 3 * w].reshape(h, 3, w, 3).mean(axis=(1, 3))
+        edges = np.hypot(*np.gradient(small))
+        return np.minimum(edges, np.percentile(edges, camera_motion.CUT_GRADIENT_CAP))
+
+    def change(a, b):
+        """Outline change between two frames at their best shift of up to a fifth of the frame."""
+        p, q = outlines(a), outlines(b)
+        (h, w), best = p.shape, -1.0
+        for dy in range(-(h // 5), h // 5 + 1):
+            for dx in range(-(w // 5), w // 5 + 1):
+                u = p[max(0, dy) : h + min(0, dy), max(0, dx) : w + min(0, dx)]
+                v = q[max(0, -dy) : h + min(0, -dy), max(0, -dx) : w + min(0, -dx)]
+                u, v = u - u.mean(), v - v.mean()
+                norm = math.sqrt(float((u * u).sum() * (v * v).sum())) + 1e-6
+                best = max(best, float((u * v).sum()) / norm)
+        return 1 - best
+
+    runs = []  # Neighbouring frames that pass are one blur.
+    for cut in range(1, len(frames)):
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        if any(abs(cut - c) <= SAME_CUT_FRAMES for c in cut_frames) or at_flash(cut, flash_events):
+            continue
+        first = max(b for b in bounds if b <= cut)
+        last = min(b for b in bounds if b > cut)
+        before = side(range(cut - 1, max(first, cut - reach) - 1, -1))
+        after = side(range(cut, min(last, cut + reach))) if before else None
+        if not after or before[0] + after[0] > BLUR_FRAMES:
+            continue
+        step = float(np.abs(frames[cut] - frames[cut - 1]).mean())
+        if not runs or cut - runs[-1][-1][1] > 1:
+            runs.append([])
+        runs[-1].append((step, cut, before[1], after[1], first, last))
+    found = []
+    for run in runs:
+        _, cut, a, b, first, last = max(run)
+        span = b - a
+        if a - span < first or b + span >= last:
+            continue  # Too close to another cut to compare with its own shots.
+        if min(frames[i].std() for i in (a - span, a, b, b + span)) < camera_motion.CUT_STD:
+            continue  # Too plain to compare.
+        if change(a, b) - max(change(a - span, a), change(b, b + span)) >= HIDDEN_CUT:
+            found.append(cut)
+    return found
+
+
 def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
     """Vertical motion blurs across cuts, from the cut detector's gray frames (float32).
 
@@ -363,9 +434,7 @@ def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
             raise TimeoutError
         if found and cut - found[-1].cut_frame <= near:
             continue
-        if any(
-            e.start_frame - near <= cut <= e.start_frame + e.frames + near for e in flash_events
-        ):
+        if at_flash(cut, flash_events):
             continue
         first = max(0, cut - reach, *(c for c in cuts if c < cut - near))
         last = min(len(frames), cut + reach, *(c for c in cuts if c > cut + near))
