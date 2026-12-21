@@ -47,7 +47,12 @@ it("generates, reviews and transfers unsaved cues, preserves style and restores 
   expect(await screen.findByLabelText("Cue 1 text")).toHaveValue("Reviewed text.");
   expect(saved).toHaveLength(0);
   expect(screen.getByLabelText("Text color")).toHaveValue("#ffff00");
-  fireEvent.click(screen.getByRole("button", { name: "Save captions" }));
+  // The editor learns the review finished one render after the cues appear (onBusy runs in an
+  // effect), so Save can still be disabled here: wait for it, or the click is dropped.
+  const save = screen.getByRole("button", { name: "Save captions" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toHaveLength(1));
   await screen.findByText(/Captions saved.*Automatic transcription/);
   view.unmount(); render(<CaptionEditor projectId="p" planState={plan} onState={vi.fn()} />);
   expect(await screen.findByLabelText("Cue 1 text")).toHaveValue("Reviewed text.");
