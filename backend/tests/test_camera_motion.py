@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-np = pytest.importorskip("numpy")  # Optional visual extra; CI may not install it.
+np = pytest.importorskip("numpy")  # Optional visual extra; CI installs it (conftest.py).
 
 import camera_motion as motion  # noqa: E402
 

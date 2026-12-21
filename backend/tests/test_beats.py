@@ -1,6 +1,6 @@
 import pytest
 
-np = pytest.importorskip("numpy")  # Optional visual extra; CI may not install it.
+np = pytest.importorskip("numpy")  # Optional visual extra; CI installs it (conftest.py).
 
 import beats  # noqa: E402
 

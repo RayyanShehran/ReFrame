@@ -19,7 +19,7 @@ LINE = automatic.match.Rectangle(x=0.2, y=0.7, width=0.6, height=0.06)
 
 
 def fake_decode(frames):
-    Image = pytest.importorskip("PIL.Image")  # crops are PNGs; CI installs no optional extras
+    Image = pytest.importorskip("PIL.Image")  # crops are PNGs
 
     return {f: Image.new("RGB", (640, 360), (f % 255, 40, 40)) for f in frames}
 
