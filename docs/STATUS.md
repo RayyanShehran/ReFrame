@@ -2,6 +2,15 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Cuts hidden by a blur — 2026-12-22
+
+Pacing analysis now also finds a cut that a short vertical blur hides from both cut detectors. A
+blur alone is not enough: the sharp frames around it must show different shots. The pass only adds
+cuts. fk gains six (300, 524, 539, 553, 985, 1027) with their blurs, so 37 → 43 slots; the cut lists
+of the other four e2e references are identical. Analysis takes about 1 s longer. No schema or
+pacing-algorithm bump: existing projects get the cuts through Re-analyse. [Rule, margins and
+limits](TRANSITIONS.md#cuts-hidden-by-a-blur).
+
 ## Re-analyse the reference in an existing project — 2026-12-22
 
 Customize > Cuts can analyse a finished reference again from the stored video, so projects analysed
@@ -23,9 +32,6 @@ is no schema or pacing-algorithm bump, and cut lists and slot counts are identic
 five e2e references. fk: 25 of the 26 blurs at detected cuts, 0 false; none in the other four. fk's
 render takes about 2 s longer (about 38 s instead of 36 s). [Method, limits and
 evidence](TRANSITIONS.md#blurs).
-
-**Follow-up for cut detection:** fk has five real cuts that neither detector finds, at frames 524,
-539, 553, 985 and 1027. All five are hidden in the same blur.
 
 ## Flash transitions (Transitions PR1) — 2026-12-21
 
