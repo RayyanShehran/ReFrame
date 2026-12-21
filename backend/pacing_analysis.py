@@ -307,14 +307,8 @@ def flashes(means, stds, cut_frames):
     return found
 
 
-def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
-    """Vertical motion blurs across cuts, from the cut detector's gray frames (float32).
-
-    On each side, the frames touching the cut must keep under BLUR_DROP of the sharpness of the
-    next frames of their own shot. The median over a 4x4 grid decides, so a caption that appears
-    or vanishes does not count. A flash at the cut wins. Of cuts within SAME_CUT_FRAMES of each
-    other, one gets the blur.
-    """
+def blur_side(np, frames):
+    """The blur test for one side of a cut."""
 
     @lru_cache(maxsize=64)
     def detail(i):
@@ -350,6 +344,18 @@ def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
                 return k, sharp[0]
         return None
 
+    return side
+
+
+def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
+    """Vertical motion blurs across cuts, from the cut detector's gray frames (float32).
+
+    On each side, the frames touching the cut must keep under BLUR_DROP of the sharpness of the
+    next frames of their own shot. The median over a 4x4 grid decides, so a caption that appears
+    or vanishes does not count. A flash at the cut wins. Of cuts within SAME_CUT_FRAMES of each
+    other, one gets the blur.
+    """
+    side = blur_side(np, frames)
     near, reach = SAME_CUT_FRAMES, BLUR_FRAMES + 3
     found, cuts = [], sorted(cut_frames)
     for cut in cuts:
