@@ -136,6 +136,15 @@ def test_hidden_cuts_leave_known_cuts_and_flashes_alone():
         pacing.hidden_cuts(np, frames, [], deadline=0)
 
 
+@pytest.mark.parametrize("left, found", [(0.47, 1), (0.43, 0)])
+def test_a_blur_keeps_enough_contrast(left, found):
+    def faded(shot):
+        blurred = smear(shot, 2, 0)
+        return (blurred - 125) * left * shot.std() / blurred.std() + 125
+
+    assert len(pacing.blurs(np, across(1, 2, faded(A), faded(B)), [10])) == found
+
+
 def test_a_cut_detected_one_frame_early_moves_to_the_cut_inside_its_blur():
     frames = across(1, 3)
     assert pacing.centred_cuts(np, frames, [9], [9]) == [10]

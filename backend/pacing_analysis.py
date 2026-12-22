@@ -45,7 +45,7 @@ FLASH_EXIT = 30  # Luma step out of a flash: a longer white or black stretch ste
 # Blurs at cuts (docs/TRANSITIONS.md), measured on the same gray frames.
 BLUR_FRAMES = 4  # Most blurred frames on one side of a cut; fk's have 1 or 2.
 BLUR_DROP = 0.4  # Sharpness left, on both sides. fk's blurs keep up to 0.29; other cuts 0.62+.
-BLUR_CONTRAST = 0.5  # Luma std left. Blurs keep 0.69+; a light leak or a flash washes it out.
+BLUR_CONTRAST = 0.45  # Luma std left. A light leak or a flash washes it out.
 BLUR_VERTICAL = 0.75  # Vertical detail left relative to horizontal: 1 is an even blur.
 # A shaken camera has one sideways frame in a vertical blur, a mixed blur has more: vertical
 # detail relative to horizontal on the second most sideways frame. Vertical ones 0.41-, mixed 0.66+.
