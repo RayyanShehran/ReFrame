@@ -39,11 +39,11 @@ def warp(image, scale, x, y, angle=0.0):
     )
 
 
-def encode(path, frames):
+def encode(path, frames, rate=30):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray"]
-        + ["-s", f"{WIDTH}x{HEIGHT}", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "16"]
-        + ["-pix_fmt", "yuv420p", str(path)],
+        + ["-s", f"{WIDTH}x{HEIGHT}", "-r", str(rate), "-i", "-"]
+        + ["-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(path)],
         input=b"".join(frame.tobytes() for frame in frames),
         check=True,
     )

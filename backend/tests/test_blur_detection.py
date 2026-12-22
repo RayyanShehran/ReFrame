@@ -30,9 +30,9 @@ BLURRED_A, BLURRED_B = smear(A, 2, 0), smear(B, 2, 0)
 SHARP = clip(*[A] * 10, *[B] * 10)
 
 
-def across(before, after, a=BLURRED_A, b=BLURRED_B):
-    """Ten frames of each shot around a cut at 10, with this many blurred ones on each side."""
-    return clip(*[A] * (10 - before), *[a] * before, *[b] * after, *[B] * (10 - after))
+def across(before, after, a=BLURRED_A, b=BLURRED_B, length=10):
+    """`length` frames of each shot around a cut, with this many blurred ones on each side."""
+    return clip(*[A] * (length - before), *[a] * before, *[b] * after, *[B] * (length - after))
 
 
 @pytest.mark.parametrize("before, after", [(2, 1), (1, 2), (3, 4)])
@@ -83,9 +83,26 @@ def test_even_and_horizontal_blurs_washes_and_captions_are_not_vertical_blurs():
     assert pacing.blurs(np, frames, [10]) == []
 
 
+def test_a_shake_is_vertical_with_one_sideways_frame_and_mixed_with_two():
+    # Both have 1 blurred frame before the cut and 1 the blur test sees after it.
+    sideways = smear(B, 2, 1)
+    shake = clip(*[A] * 9, BLURRED_A, BLURRED_B, *[B] * 9)
+    assert len(pacing.blurs(np, shake, [10])) == 1
+    shake[8] = smear(A, 2, 1)
+    assert len(pacing.blurs(np, shake, [10])) == 1
+    shake[12] = sideways
+    assert pacing.blurs(np, shake, [10]) == []
+
+
 @pytest.mark.parametrize("before, after", [(2, 1), (1, 2), (1, 1), (2, 2)])
 def test_a_cut_hidden_by_a_short_blur_is_found_on_its_frame(before, after):
     assert pacing.hidden_cuts(np, across(before, after), []) == [10]
+
+
+@pytest.mark.parametrize("before, after, found", [(1, 4, [20]), (2, 4, [20]), (3, 4, [])])
+def test_a_long_blur_hides_a_cut_up_to_the_limit(before, after, found):
+    assert before + after <= pacing.HIDDEN_FRAMES or not found
+    assert pacing.hidden_cuts(np, across(before, after, length=20), []) == found
 
 
 def test_a_blur_inside_one_shot_is_not_a_cut():
@@ -109,15 +126,38 @@ def test_a_fast_pan_a_hard_cut_and_a_flash_add_no_hidden_cut():
     assert pacing.hidden_cuts(np, flash, []) == []
 
 
-def test_hidden_cuts_leave_known_cuts_flashes_and_long_blurs_alone():
+def test_hidden_cuts_leave_known_cuts_and_flashes_alone():
     frames = across(2, 1)
     assert pacing.hidden_cuts(np, frames, [10]) == []
     assert pacing.hidden_cuts(np, frames, [12]) == []  # The same cut, detected 2 frames late.
     event = pacing.FlashEvent(start_frame=9, frames=2, type="white", peak=250)
     assert pacing.hidden_cuts(np, frames, [], [event]) == []
-    assert pacing.hidden_cuts(np, across(3, 2), []) == []  # Longer than BLUR_FRAMES in all.
     with pytest.raises(TimeoutError):
         pacing.hidden_cuts(np, frames, [], deadline=0)
+
+
+@pytest.mark.parametrize("left, found", [(0.47, 1), (0.43, 0)])
+def test_a_blur_keeps_enough_contrast(left, found):
+    def faded(shot):
+        blurred = smear(shot, 2, 0)
+        return (blurred - 125) * left * shot.std() / blurred.std() + 125
+
+    assert len(pacing.blurs(np, across(1, 2, faded(A), faded(B)), [10])) == found
+
+
+def test_a_cut_detected_one_frame_early_moves_to_the_cut_inside_its_blur():
+    frames = across(1, 3)
+    assert pacing.centred_cuts(np, frames, [9], [9]) == [10]
+    assert pacing.centred_cuts(np, frames, [11], [11]) == [10]
+    assert pacing.centred_cuts(np, frames, [10], [10]) == [10]
+    # Two frames off, no blur, another cut close by, or a flash: it stays.
+    assert pacing.centred_cuts(np, frames, [8], [8]) == [8]
+    assert pacing.centred_cuts(np, SHARP, [9], [9]) == [9]
+    assert pacing.centred_cuts(np, frames, [9], [9, 12]) == [9]
+    flash = pacing.FlashEvent(type="white", start_frame=8, frames=2, peak=230)
+    assert pacing.centred_cuts(np, frames, [9], [9], [flash]) == [9]
+    with pytest.raises(TimeoutError):
+        pacing.centred_cuts(np, frames, [9], [9], deadline=0)
 
 
 def test_a_flash_at_the_same_cut_wins():

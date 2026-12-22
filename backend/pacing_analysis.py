@@ -45,12 +45,18 @@ FLASH_EXIT = 30  # Luma step out of a flash: a longer white or black stretch ste
 # Blurs at cuts (docs/TRANSITIONS.md), measured on the same gray frames.
 BLUR_FRAMES = 4  # Most blurred frames on one side of a cut; fk's have 1 or 2.
 BLUR_DROP = 0.4  # Sharpness left, on both sides. fk's blurs keep up to 0.29; other cuts 0.62+.
-BLUR_CONTRAST = 0.5  # Luma std left. Blurs keep 0.69+; a light leak or a flash washes it out.
+BLUR_CONTRAST = 0.45  # Luma std left. A light leak or a flash washes it out.
 BLUR_VERTICAL = 0.75  # Vertical detail left relative to horizontal: 1 is an even blur.
+# A shaken camera has one sideways frame in a vertical blur, a mixed blur has more: vertical
+# detail relative to horizontal on the second most sideways frame. Vertical ones 0.41-, mixed 0.66+.
+BLUR_STEADY = 0.55
+BLUR_WINDOW, BLUR_SHOT = 3, 10  # Frames on each side to judge, and to find sharp ones among.
 BLUR_FLOOR = 4  # Laplacian energy under which a tile of a sharp frame is too plain to judge.
 # A cut hidden by a blur: how much more the picture changes across the blur than next to it.
 # fk's six hidden cuts score 0.34+; 10,136 places inside single shots of five references, 0.24-.
 HIDDEN_CUT = 0.29
+# Most blurred frames in all: 200 ms.
+HIDDEN_FRAMES = 6
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -310,18 +316,39 @@ def flashes(means, stds, cut_frames):
     return found
 
 
+def tile_detail(np, f):
+    """Per tile: the energy of the Laplacian and of its horizontal and vertical halves."""
+    x = 2 * f[1:-1, 1:-1] - f[1:-1, :-2] - f[1:-1, 2:]
+    y = 2 * f[1:-1, 1:-1] - f[:-2, 1:-1] - f[2:, 1:-1]
+    h, w = x.shape[0] // 4, x.shape[1] // 4
+    tiles = [(d[: 4 * h, : 4 * w] ** 2).reshape(4, h, 4, w) for d in (x + y, x, y)]
+    return np.stack([tile.mean(axis=(1, 3)).ravel() for tile in tiles])
+
+
+def steady_blur(np, before, after):
+    """Whether the frames around a cut are blurred vertically throughout, not in changing
+    directions. Takes each shot's first BLUR_SHOT frames from the cut, nearest first."""
+    ratios = []
+    for shot in (before, after):
+        details = [tile_detail(np, f) for f in shot]
+        sharp = np.quantile(details, 0.75, axis=0)
+        textured = sharp[0] > BLUR_FLOOR
+        if textured.sum() < 4:
+            continue
+        for detail in details[:BLUR_WINDOW]:
+            kept = detail[1:, textured] / np.maximum(sharp[1:, textured], 1e-3)
+            horizontal, vertical = np.median(kept, axis=1)
+            if min(horizontal, vertical) < BLUR_DROP:
+                ratios.append(vertical / max(horizontal, 1e-3))
+    return len(ratios) < 2 or sorted(ratios)[-2] < BLUR_STEADY
+
+
 def blur_side(np, frames):
     """The blur test for one side of a cut."""
 
     @lru_cache(maxsize=64)
     def detail(i):
-        """Per tile: the energy of the Laplacian and of its horizontal and vertical halves."""
-        f = frames[i]
-        x = 2 * f[1:-1, 1:-1] - f[1:-1, :-2] - f[1:-1, 2:]
-        y = 2 * f[1:-1, 1:-1] - f[:-2, 1:-1] - f[2:, 1:-1]
-        h, w = x.shape[0] // 4, x.shape[1] // 4
-        tiles = [(d[: 4 * h, : 4 * w] ** 2).reshape(4, h, 4, w) for d in (x + y, x, y)]
-        return np.stack([tile.mean(axis=(1, 3)).ravel() for tile in tiles])
+        return tile_detail(np, frames[i])
 
     def side(shot):
         """(blurred frame count, first sharp frame) for a shot's frames ordered from the cut."""
@@ -399,15 +426,17 @@ def hidden_cuts(np, frames, cut_frames, flash_events=(), deadline=math.inf):
         last = min(b for b in bounds if b > cut)
         before = side(range(cut - 1, max(first, cut - reach) - 1, -1))
         after = side(range(cut, min(last, cut + reach))) if before else None
-        if not after or before[0] + after[0] > BLUR_FRAMES:
+        if not after:
             continue
         step = float(np.abs(frames[cut] - frames[cut - 1]).mean())
         if not runs or cut - runs[-1][-1][1] > 1:
             runs.append([])
-        runs[-1].append((step, cut, before[1], after[1], first, last))
+        runs[-1].append((step, cut, before[0] + after[0], before[1], after[1], first, last))
     found = []
     for run in runs:
-        _, cut, a, b, first, last = max(run)
+        _, cut, blurred, a, b, first, last = max(run)
+        if blurred > HIDDEN_FRAMES:  # Checked per blur: per frame, it could split one in two.
+            continue
         span = b - a
         if a - span < first or b + span >= last:
             continue  # Too close to another cut to compare with its own shots.
@@ -418,13 +447,43 @@ def hidden_cuts(np, frames, cut_frames, flash_events=(), deadline=math.inf):
     return found
 
 
+def shots_around(cut, cuts, count):
+    """The frames of the shots before and after a cut, ordered from it. Cuts within
+    SAME_CUT_FRAMES are the same cut."""
+    first = max([0, *(c for c in cuts if c < cut - SAME_CUT_FRAMES)])
+    last = min([count, *(c for c in cuts if c > cut + SAME_CUT_FRAMES)])
+    return range(cut - 1, first - 1, -1), range(cut, last)
+
+
+def centred_cuts(np, frames, detected, cut_frames, flash_events=(), deadline=math.inf):
+    """The cut detector's cuts, each moved by one frame if the picture changes most there and
+    that is inside a blur: a blur's first frame can look like the cut.
+
+    Cuts with another cut close by stay, so none becomes a second cut; so do cuts at a flash.
+    """
+    side, reach = blur_side(np, frames), BLUR_FRAMES + 3
+    centred = []
+    for cut in detected:
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        near = [i for i in (cut, cut - 1, cut + 1) if 0 < i < len(frames)]
+        best = max(near, key=lambda i: float(np.abs(frames[i] - frames[i - 1]).mean()))
+        alone = all(c == cut or abs(c - cut) > SAME_CUT_FRAMES + 1 for c in cut_frames)
+        if best != cut and alone and not at_flash(cut, flash_events):
+            before, after = shots_around(best, cut_frames, len(frames))
+            if side(before[:reach]) and side(after[:reach]):
+                cut = best
+        centred.append(cut)
+    return centred
+
+
 def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
     """Vertical motion blurs across cuts, from the cut detector's gray frames (float32).
 
     On each side, the frames touching the cut must keep under BLUR_DROP of the sharpness of the
     next frames of their own shot. The median over a 4x4 grid decides, so a caption that appears
-    or vanishes does not count. A flash at the cut wins. Of cuts within SAME_CUT_FRAMES of each
-    other, one gets the blur.
+    or vanishes does not count. The blur must also be vertical throughout (steady_blur). A flash
+    at the cut wins. Of cuts within SAME_CUT_FRAMES of each other, one gets the blur.
     """
     side = blur_side(np, frames)
     near, reach = SAME_CUT_FRAMES, BLUR_FRAMES + 3
@@ -436,11 +495,10 @@ def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
             continue
         if at_flash(cut, flash_events):
             continue
-        first = max(0, cut - reach, *(c for c in cuts if c < cut - near))
-        last = min(len(frames), cut + reach, *(c for c in cuts if c > cut + near))
-        before = side(range(cut - 1, first - 1, -1))
-        after = side(range(cut, last)) if before else None
-        if before and after:
+        shots = shots_around(cut, cuts, len(frames))
+        before = side(shots[0][:reach])
+        after = side(shots[1][:reach]) if before else None
+        if before and after and steady_blur(np, *(frames[shot[:BLUR_SHOT]] for shot in shots)):
             pairs = [(i, before[1]) for i in range(cut - before[0], cut)]
             pairs += [(i, after[1]) for i in range(cut, cut + after[0])]
             strength = statistics.median(blur_strength(np, frames[i], frames[j]) for i, j in pairs)
@@ -528,10 +586,12 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
     flash_events = flashes(
         frames.mean(axis=(1, 2)).tolist(), frames.std(axis=(1, 2)).tolist(), cuts
     )
-    # Only adds cuts: the flashes and the cuts found so far stay as they are.
+    # The flashes stay as they are: only cuts away from them are added or moved.
     if hidden := hidden_cuts(np, frames, cuts, flash_events, deadline):
         detected = sorted([*detected, *hidden])
         cuts = sorted([*cuts, *hidden])
+    detected = centred_cuts(np, frames, detected, cuts, flash_events, deadline)
+    cuts = [round(t * 30) for t in merged_cuts(scdet_cuts, detected, duration)]
     blur_events = blurs(np, frames, cuts, flash_events, deadline)
     del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)

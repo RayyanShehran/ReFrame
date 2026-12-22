@@ -120,9 +120,16 @@ three frames of the same shot:
   caption that appears or vanishes, which changes one or two tiles, from counting.
 - **Direction:** vertical detail falls clearly more than horizontal detail (`BLUR_VERTICAL`), so an
   even or horizontal blur is not copied as a vertical one.
-- **Contrast** stays at 50% or more (`BLUR_CONTRAST`). A light leak or a flash washes it out.
+- **Contrast** stays at 45% or more (`BLUR_CONTRAST`). A light leak or a flash washes it out.
 
 Both sides must pass. A flash at the same cut wins, and two candidates within 2 frames get one blur.
+
+The blur must also stay vertical (`steady_blur`). The frames measured above can be vertical while the
+rest of the blur swirls or shakes sideways. So the 3 frames on each side of the cut are compared with
+the sharp frames among the nearest 10 of their shot, wherever the blur ends. A shaken camera has one
+sideways frame in a vertical blur; the second most sideways frame must keep less than 0.55 times as
+much vertical as horizontal detail (`BLUR_STEADY`). The 49 labelled vertical blurs (fk, A) stay at
+0.41 or less, B's mixed ones at 0.66 or more.
 
 The threshold sits in the measured gap. The least blurred of fk's 25 found blurs keeps 29%
 sharpness (0.11 under the threshold). The closest non-blur that is not a flash or a light leak keeps
@@ -139,7 +146,10 @@ cut no longer stands out from its surroundings, and scdet's score stays under it
 `pacing_analysis.hidden_cuts` runs after both cut detectors and the flash step. It can only add
 cuts, at least 3 frames from every known one and never at a flash. Two things are needed:
 
-- **A short blur:** the test above passes on both sides, with at most 4 blurred frames in all.
+- **A short blur:** the sharpness, direction and contrast tests pass on both sides, with at most 6
+  blurred frames in all (`HIDDEN_FRAMES`). Every reference is measured at 30 fps, so that is 200 ms
+  whatever its own frame rate. The limit applies to the whole blur: applied to each frame, it could
+  split one blur into two cuts. `steady_blur` is not needed, as a mixed blur can hide a cut too.
 - **Different shots:** the outlines of the sharp frames just before and just after the blur differ
   more than those of frames as far apart within either shot, by at least 0.29 (`HIDDEN_CUT`, on a
   scale of 0 to 1, at the best shift of up to a fifth of the frame). A blur inside one shot, or a
@@ -150,6 +160,11 @@ like any other. The frame is stored in `detected_cut_frames` with the cut detect
 
 fk's six hidden cuts score 0.34 to 0.63. At 10,136 places inside single shots of all five references,
 scored as if a blur of 2 to 4 frames were there, the highest is 0.24. The threshold is the middle.
+
+`centred_cuts` then moves a cut of the cut detector by one frame when the picture changes more there
+and both sides of that frame pass the same tests: the first blurred frame can look like the cut. Cuts
+within 3 frames of another cut, at a flash, or found by scdet stay.
+
 There is no pacing version bump: a ready project gets these cuts by re-analysing. A slot split by a
 new cut continues with the same clip, so give one half other footage to see a new shot there.
 
@@ -169,8 +184,9 @@ output's width. Previews of part of a slot keep the same frames. Sequences with 
 
 ### Limits
 
-- The thresholds were set on fk and only partly hold on other edits: see
-  [three new references](#three-new-references--2026-12-22).
+- The rules were set on fk and three more edits, with blurs to copy in only two of them (fk and A):
+  see [beyond fk](#beyond-fk--2026-12-22).
+- A blur with one sideways frame is drawn as an even vertical one.
 - fk has 32 blurs; 31 are copied. The cut at 313/315 is detected twice, its first side keeps 43%
   sharpness and it is missed.
 - A hidden cut is missed when its shots move fast or look alike, are nearly plain, or are too short
@@ -238,3 +254,25 @@ before reading ReFrame's result. Evidence: `evidence/transitions/blur-new-refs/`
 
 Tried outside the app: a 6-frame limit finds 6 more real cuts and 3 more of A's blurs, with no false
 cut and no change in the five earlier references. It also draws 3 more of B's mixed blurs as vertical.
+
+### Beyond fk — 2026-12-22
+
+The steady-direction test, the 6-frame limit, the one-frame move and the 45% contrast limit, against
+the same labels. Evidence: `evidence/transitions/blur-general/` (`measurements.md` first).
+
+| Reference | Cuts found | False or double | Vertical blurs | Other blurs drawn | Slots |
+|---|---|---|---|---|---|
+| A | 12 → 15 of 20 | 1 → 1 | 5 → 11 of 18 | 0 → 0 | 13 → 16 |
+| B | 22 → 25 of 30 | 3 → 3 | none exist | 5 → 0 | 26 → 29 |
+| C | 9 of 9 | 5 → 5 | none exist | 0 → 0 | 10 → 10 |
+| fk | 51, identical | - | 31, identical | - | 43 |
+| third, fk90, handwritten, printed | identical | - | 0 | - | identical |
+
+- **Each change:** direction removed B's 5 blurs. The limit added 6 cuts and 3 blurs. The move made
+  300 and 313 in A exact and added their blurs. Contrast added the blur at 380 and corrected the
+  lengths at 313 and 341.
+- **Margins:** the results of all eight stay the same with a direction limit from 0.40 to 0.70, a
+  contrast limit from 0.30 to 0.45, or a hidden-cut limit from 5 frames up.
+- **Still missed in A:** 5 cuts and 7 blurs. Lowering the 0.29 score would add 3 of the cuts.
+  300's blur is copied with 1 frame after the cut instead of 4: its second frame is sideways.
+- **Not changed:** the doubles in C and the false cut on A's last frame.
