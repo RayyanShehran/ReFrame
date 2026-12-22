@@ -47,6 +47,10 @@ BLUR_FRAMES = 4  # Most blurred frames on one side of a cut; fk's have 1 or 2.
 BLUR_DROP = 0.4  # Sharpness left, on both sides. fk's blurs keep up to 0.29; other cuts 0.62+.
 BLUR_CONTRAST = 0.5  # Luma std left. Blurs keep 0.69+; a light leak or a flash washes it out.
 BLUR_VERTICAL = 0.75  # Vertical detail left relative to horizontal: 1 is an even blur.
+# A shaken camera has one sideways frame in a vertical blur, a mixed blur has more: vertical
+# detail relative to horizontal on the second most sideways frame. Vertical ones 0.41-, mixed 0.66+.
+BLUR_STEADY = 0.55
+BLUR_WINDOW, BLUR_SHOT = 3, 10  # Frames on each side to judge, and to find sharp ones among.
 BLUR_FLOOR = 4  # Laplacian energy under which a tile of a sharp frame is too plain to judge.
 # A cut hidden by a blur: how much more the picture changes across the blur than next to it.
 # fk's six hidden cuts score 0.34+; 10,136 places inside single shots of five references, 0.24-.
@@ -310,18 +314,39 @@ def flashes(means, stds, cut_frames):
     return found
 
 
+def tile_detail(np, f):
+    """Per tile: the energy of the Laplacian and of its horizontal and vertical halves."""
+    x = 2 * f[1:-1, 1:-1] - f[1:-1, :-2] - f[1:-1, 2:]
+    y = 2 * f[1:-1, 1:-1] - f[:-2, 1:-1] - f[2:, 1:-1]
+    h, w = x.shape[0] // 4, x.shape[1] // 4
+    tiles = [(d[: 4 * h, : 4 * w] ** 2).reshape(4, h, 4, w) for d in (x + y, x, y)]
+    return np.stack([tile.mean(axis=(1, 3)).ravel() for tile in tiles])
+
+
+def steady_blur(np, before, after):
+    """Whether the frames around a cut are blurred vertically throughout, not in changing
+    directions. Takes each shot's frames ordered from the cut."""
+    ratios = []
+    for shot in (before, after):
+        details = [tile_detail(np, f) for f in shot[:BLUR_SHOT]]
+        sharp = np.quantile(details, 0.75, axis=0)
+        textured = sharp[0] > BLUR_FLOOR
+        if textured.sum() < 4:
+            continue
+        for detail in details[:BLUR_WINDOW]:
+            kept = detail[1:, textured] / np.maximum(sharp[1:, textured], 1e-3)
+            horizontal, vertical = np.median(kept, axis=1)
+            if min(horizontal, vertical) < BLUR_DROP:
+                ratios.append(vertical / max(horizontal, 1e-3))
+    return len(ratios) < 2 or sorted(ratios)[-2] < BLUR_STEADY
+
+
 def blur_side(np, frames):
     """The blur test for one side of a cut."""
 
     @lru_cache(maxsize=64)
     def detail(i):
-        """Per tile: the energy of the Laplacian and of its horizontal and vertical halves."""
-        f = frames[i]
-        x = 2 * f[1:-1, 1:-1] - f[1:-1, :-2] - f[1:-1, 2:]
-        y = 2 * f[1:-1, 1:-1] - f[:-2, 1:-1] - f[2:, 1:-1]
-        h, w = x.shape[0] // 4, x.shape[1] // 4
-        tiles = [(d[: 4 * h, : 4 * w] ** 2).reshape(4, h, 4, w) for d in (x + y, x, y)]
-        return np.stack([tile.mean(axis=(1, 3)).ravel() for tile in tiles])
+        return tile_detail(np, frames[i])
 
     def side(shot):
         """(blurred frame count, first sharp frame) for a shot's frames ordered from the cut."""
@@ -423,7 +448,7 @@ def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
 
     On each side, the frames touching the cut must keep under BLUR_DROP of the sharpness of the
     next frames of their own shot. The median over a 4x4 grid decides, so a caption that appears
-    or vanishes does not count. A flash at the cut wins. Of cuts within SAME_CUT_FRAMES of each
+    or vanishes does not count. The blur must also be steady_blur. A flash at the cut wins. Of cuts within SAME_CUT_FRAMES of each
     other, one gets the blur.
     """
     side = blur_side(np, frames)
@@ -436,11 +461,11 @@ def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
             continue
         if at_flash(cut, flash_events):
             continue
-        first = max(0, cut - reach, *(c for c in cuts if c < cut - near))
-        last = min(len(frames), cut + reach, *(c for c in cuts if c > cut + near))
-        before = side(range(cut - 1, first - 1, -1))
-        after = side(range(cut, last)) if before else None
-        if before and after:
+        first = max([0, *(c for c in cuts if c < cut - near)])
+        last = min([len(frames), *(c for c in cuts if c > cut + near)])
+        before = side(range(cut - 1, max(first, cut - reach) - 1, -1))
+        after = side(range(cut, min(last, cut + reach))) if before else None
+        if before and after and steady_blur(np, frames[first:cut][::-1], frames[cut:last]):
             pairs = [(i, before[1]) for i in range(cut - before[0], cut)]
             pairs += [(i, after[1]) for i in range(cut, cut + after[0])]
             strength = statistics.median(blur_strength(np, frames[i], frames[j]) for i, j in pairs)

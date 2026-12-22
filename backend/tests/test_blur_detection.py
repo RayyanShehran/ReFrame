@@ -83,6 +83,17 @@ def test_even_and_horizontal_blurs_washes_and_captions_are_not_vertical_blurs():
     assert pacing.blurs(np, frames, [10]) == []
 
 
+def test_a_shake_is_vertical_with_one_sideways_frame_and_mixed_with_two():
+    # Both have 1 blurred frame before the cut and 1 the blur test sees after it.
+    sideways = smear(B, 2, 1)
+    shake = clip(*[A] * 9, BLURRED_A, BLURRED_B, *[B] * 9)
+    assert len(pacing.blurs(np, shake, [10])) == 1
+    shake[8] = smear(A, 2, 1)
+    assert len(pacing.blurs(np, shake, [10])) == 1
+    shake[12] = sideways
+    assert pacing.blurs(np, shake, [10]) == []
+
+
 @pytest.mark.parametrize("before, after", [(2, 1), (1, 2), (1, 1), (2, 2)])
 def test_a_cut_hidden_by_a_short_blur_is_found_on_its_frame(before, after):
     assert pacing.hidden_cuts(np, across(before, after), []) == [10]
