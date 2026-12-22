@@ -136,6 +136,21 @@ def test_hidden_cuts_leave_known_cuts_and_flashes_alone():
         pacing.hidden_cuts(np, frames, [], deadline=0)
 
 
+def test_a_cut_detected_one_frame_early_moves_to_the_cut_inside_its_blur():
+    frames = across(1, 3)
+    assert pacing.centred_cuts(np, frames, [9], [9]) == [10]
+    assert pacing.centred_cuts(np, frames, [11], [11]) == [10]
+    assert pacing.centred_cuts(np, frames, [10], [10]) == [10]
+    # Two frames off, no blur, another cut close by, or a flash: it stays.
+    assert pacing.centred_cuts(np, frames, [8], [8]) == [8]
+    assert pacing.centred_cuts(np, SHARP, [9], [9]) == [9]
+    assert pacing.centred_cuts(np, frames, [9], [9, 12]) == [9]
+    flash = pacing.FlashEvent(type="white", start_frame=8, frames=2, peak=230)
+    assert pacing.centred_cuts(np, frames, [9], [9], [flash]) == [9]
+    with pytest.raises(TimeoutError):
+        pacing.centred_cuts(np, frames, [9], [9], deadline=0)
+
+
 def test_a_flash_at_the_same_cut_wins():
     flash = pacing.FlashEvent(type="white", start_frame=8, frames=2, peak=230)
     assert len(pacing.blurs(np, across(2, 1), [10])) == 1
