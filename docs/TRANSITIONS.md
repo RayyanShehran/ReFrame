@@ -111,8 +111,8 @@ second run left the database identical.
 ### Detection
 
 `pacing_analysis.blurs` runs on the same gray frames, so it also needs the NumPy extra. It only
-looks at cuts the pacing analysis already found, and never adds, moves or removes one. On each side
-of the cut it counts the frames touching the cut (1 to 4) that are blurred compared with the next
+looks at cuts the pacing analysis already found, including the [ones a blur
+hid](#cuts-hidden-by-a-blur). On each side of the cut it counts the frames touching the cut (1 to 4) that are blurred compared with the next
 three frames of the same shot:
 
 - **Sharpness** (Laplacian energy) is under 40% (`BLUR_DROP`), as the median over a 4x4 grid. The
@@ -132,6 +132,27 @@ Each event is stored in the blueprint's optional `blurs` list as `{cut_frame, be
 strength}`. Strength is the vertical Gaussian sigma in pixels of a 720 px wide picture. As with
 flashes there is no pacing version bump, so a ready project gets blurs only after a fresh analysis.
 
+### Cuts hidden by a blur
+
+A blur can hide its own cut: the picture then changes so much on every frame of the blur that the
+cut no longer stands out from its surroundings, and scdet's score stays under its threshold.
+`pacing_analysis.hidden_cuts` runs after both cut detectors and the flash step. It can only add
+cuts, at least 3 frames from every known one and never at a flash. Two things are needed:
+
+- **A short blur:** the test above passes on both sides, with at most 4 blurred frames in all.
+- **Different shots:** the outlines of the sharp frames just before and just after the blur differ
+  more than those of frames as far apart within either shot, by at least 0.29 (`HIDDEN_CUT`, on a
+  scale of 0 to 1, at the best shift of up to a fifth of the frame). A blur inside one shot, or a
+  camera or person that keeps moving fast, does not pass.
+
+The cut goes on the frame with the largest step inside the blur, and `blurs` then measures its blur
+like any other. The frame is stored in `detected_cut_frames` with the cut detector's own.
+
+fk's six hidden cuts score 0.34 to 0.63. At 10,136 places inside single shots of all five references,
+scored as if a blur of 2 to 4 frames were there, the highest is 0.24. The threshold is the middle.
+There is no pacing version bump: a ready project gets these cuts by re-analysing. A slot split by a
+new cut continues with the same clip, so give one half other footage to see a new shot there.
+
 ### Slots
 
 The slot before the cut gets `blur_out: {frames, strength}` and the slot after it `blur_in`. They
@@ -149,8 +170,11 @@ output's width. Previews of part of a slot keep the same frames. Sequences with 
 ### Limits
 
 - fk is the only reference with confirmed blurs. The thresholds are untested on other edits.
-- fk has 31 blurs; 25 are copied. The cut at 313/315 is detected twice, its first side keeps 43%
-  sharpness and it is missed. Five are at cuts neither detector finds (524, 539, 553, 985, 1027).
+- fk has 32 blurs; 31 are copied. The cut at 313/315 is detected twice, its first side keeps 43%
+  sharpness and it is missed.
+- A hidden cut is missed when its shots move fast or look alike, are nearly plain, or are too short
+  to compare (4 sharp frames on each side for a 3-frame blur). Of fk's 25 blurred cuts that the
+  detectors find by themselves, this pass alone would add 18, all on the exact frame.
 - The flashes ending at 255 and 479 are followed by 2 blurred frames. The flash wins, so those are
   not recreated.
 - Only vertical blurs are copied. Horizontal, even, zoom and spin blurs are ignored.
@@ -174,3 +198,18 @@ those, are blurred, apart from the encoder effect above. Rendering fk took 37.2-
 (4 runs) and 35.0-37.4 s without (3 runs).
 
 Tests: `test_blur_detection.py`, `test_beat_slots.py` and `test_blur_render.py`.
+
+Cuts hidden by a blur: `evidence/transitions/blur-cuts/` (`measurements.md` first), fresh analyses
+on main and on the branch.
+
+| Reference | Cuts | Slots | Flashes | Blurs | Analysis |
+|---|---|---|---|---|---|
+| fk | 45 → 51 | 37 → 43 | 4 → 4 | 25 → 31 | 6.3 → 7.0 s |
+| fk90 | 27, identical | 23 | 0 | 0 | 3.0 → 3.8 s |
+| handwritten | 18, identical | 19 | 0 | 0 | 9.5 → 10.4 s |
+| printed | 21, identical | 22 | 0 | 0 | 4.2 → 5.1 s |
+| third | 26, identical | 23 | 3 | 0 | 10.5 → 11.6 s |
+
+fk's new cuts are 300, 524, 539, 553, 985 and 1027, all confirmed by eye in the reference and in a
+render. Its earlier cuts, flashes and blurs are unchanged, and re-analysing an existing fk project
+gives the same blueprint as a fresh analysis.

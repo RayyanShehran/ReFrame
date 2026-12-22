@@ -83,6 +83,43 @@ def test_even_and_horizontal_blurs_washes_and_captions_are_not_vertical_blurs():
     assert pacing.blurs(np, frames, [10]) == []
 
 
+@pytest.mark.parametrize("before, after", [(2, 1), (1, 2), (1, 1), (2, 2)])
+def test_a_cut_hidden_by_a_short_blur_is_found_on_its_frame(before, after):
+    assert pacing.hidden_cuts(np, across(before, after), []) == [10]
+
+
+def test_a_blur_inside_one_shot_is_not_a_cut():
+    # A blur alone is never enough, whether the shot is still or the camera moves.
+    assert pacing.hidden_cuts(np, across(2, 1, b=BLURRED_A)[:11], []) == []
+    for speed in (0, 3, 9):
+        shot = [np.roll(A, speed * i, axis=1) for i in range(24)]
+        blurred = [smear(f, 2, 0) if 10 <= i < 13 else f for i, f in enumerate(shot)]
+        assert pacing.hidden_cuts(np, clip(*blurred), []) == []
+
+
+def test_a_fast_pan_a_hard_cut_and_a_flash_add_no_hidden_cut():
+    pan = clip(*[np.roll(A, 12 * i, axis=1) for i in range(20)])
+    assert pacing.hidden_cuts(np, pan, []) == []
+    # So fast that every frame is new: the change across a blur is no larger than around it.
+    whip = [picture(seed) for seed in range(20)]
+    whip = [smear(f, 2, 0) if 9 <= i < 12 else f for i, f in enumerate(whip)]
+    assert pacing.hidden_cuts(np, clip(*whip), []) == []
+    assert pacing.hidden_cuts(np, SHARP, []) == []
+    flash = clip(*[A] * 10, *[np.full_like(A, 250)] * 3, *[B] * 10)
+    assert pacing.hidden_cuts(np, flash, []) == []
+
+
+def test_hidden_cuts_leave_known_cuts_flashes_and_long_blurs_alone():
+    frames = across(2, 1)
+    assert pacing.hidden_cuts(np, frames, [10]) == []
+    assert pacing.hidden_cuts(np, frames, [12]) == []  # The same cut, detected 2 frames late.
+    event = pacing.FlashEvent(start_frame=9, frames=2, type="white", peak=250)
+    assert pacing.hidden_cuts(np, frames, [], [event]) == []
+    assert pacing.hidden_cuts(np, across(3, 2), []) == []  # Longer than BLUR_FRAMES in all.
+    with pytest.raises(TimeoutError):
+        pacing.hidden_cuts(np, frames, [], deadline=0)
+
+
 def test_a_flash_at_the_same_cut_wins():
     flash = pacing.FlashEvent(type="white", start_frame=8, frames=2, peak=230)
     assert len(pacing.blurs(np, across(2, 1), [10])) == 1

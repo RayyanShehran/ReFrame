@@ -339,6 +339,36 @@ def test_real_dark_cuts_that_scdet_misses_are_added_by_the_cut_detector(tmp_path
     assert result.timings.detector_seconds >= 0
 
 
+def test_a_real_cut_hidden_by_a_blur_is_added_with_its_blur(tmp_path):
+    np = pytest.importorskip("numpy")
+    import camera_motion
+    from tests.test_blur_detection import smear
+    from tests.test_camera_motion import encode, scene
+
+    def shots(second):
+        frames = scene(1, 20) + scene(second, 20)
+        return [smear(f, 6, 0).astype(f.dtype) if 18 <= i < 21 else f for i, f in enumerate(frames)]
+
+    def analyse(name, frames):
+        path = encode(tmp_path / f"{name}.mp4", frames)
+        _, result = pacing.pipeline(
+            source_for(path), tmp_path / name, threading.Event(), time.monotonic() + 30
+        )
+        decoded = camera_motion.decode(path, tmp_path, time.monotonic() + 30)
+        return camera_motion.cut_frames(np, decoded), result
+
+    detected, result = analyse("cut", shots(2))
+    assert detected == [] and result.scdet_cut_timestamps == []  # Both detectors miss it.
+    assert result.detected_cut_frames == [20]
+    assert [round(t * 30) for t in result.candidate_cut_timestamps] == [20]
+    [blur] = result.blurs
+    assert (blur.cut_frame, blur.before, blur.after) == (20, 2, 1)
+    assert result.flashes == []
+
+    _, result = analyse("one-shot", shots(1))
+    assert result.candidate_cut_timestamps == [] and result.blurs == []
+
+
 def test_real_reference_rhythm_is_measured_from_its_audio(tmp_path):
     np = pytest.importorskip("numpy")
     import wave
