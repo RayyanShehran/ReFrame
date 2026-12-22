@@ -2,6 +2,15 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Blur rules beyond fk — 2026-12-22
+
+A blur is now copied only if it stays vertical, a hidden cut may sit in a blur of up to 6 frames
+(200 ms), a detected cut can move one frame to the cut inside its blur, and a blur may lose 55% of
+the contrast. On the three new references: 43 → 49 of 59 cuts, 5 → 11 of 18 vertical blurs, and 5 → 0
+blurs in other directions drawn as vertical, with no new false cut. fk, third, fk90, handwritten and
+printed are unchanged. No schema or pacing-algorithm bump: existing projects get this through
+Re-analyse. [Rules, margins and limits](TRANSITIONS.md#beyond-fk--2026-12-22).
+
 ## Blur rules measured on three new references — 2026-12-22
 
 No code changed. Against cuts and blurs listed by eye, pacing analysis found 43 of 59 cuts and 5 of
