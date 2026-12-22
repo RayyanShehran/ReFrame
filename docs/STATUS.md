@@ -2,6 +2,14 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Blur rules measured on three new references — 2026-12-22
+
+No code changed. Against cuts and blurs listed by eye, pacing analysis found 43 of 59 cuts and 5 of
+18 vertical blurs, with 9 false or double cuts and at least 4 blurs in other directions recorded as
+vertical. The rules hold only partly beyond fk; the largest single cause of missed cuts is the
+4-frame limit for a hidden cut (6 of 16). [Results per
+video](TRANSITIONS.md#three-new-references--2026-12-22).
+
 ## Cuts hidden by a blur — 2026-12-22
 
 Pacing analysis now also finds a cut that a short vertical blur hides from both cut detectors. A

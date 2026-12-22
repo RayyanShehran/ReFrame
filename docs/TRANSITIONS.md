@@ -169,7 +169,8 @@ output's width. Previews of part of a slot keep the same frames. Sequences with 
 
 ### Limits
 
-- fk is the only reference with confirmed blurs. The thresholds are untested on other edits.
+- The thresholds were set on fk and only partly hold on other edits: see
+  [three new references](#three-new-references--2026-12-22).
 - fk has 32 blurs; 31 are copied. The cut at 313/315 is detected twice, its first side keeps 43%
   sharpness and it is missed.
 - A hidden cut is missed when its shots move fast or look alike, are nearly plain, or are too short
@@ -213,3 +214,27 @@ on main and on the branch.
 fk's new cuts are 300, 524, 539, 553, 985 and 1027, all confirmed by eye in the reference and in a
 render. Its earlier cuts, flashes and blurs are unchanged, and re-analysing an existing fk project
 gives the same blueprint as a fresh analysis.
+
+### Three new references — 2026-12-22
+
+A measurement only; nothing was changed. Real cuts and blurs were listed by eye, frame by frame,
+before reading ReFrame's result. Evidence: `evidence/transitions/blur-new-refs/` in the e2e worktree
+(`measurements.md` first). A cut counts as found within 2 frames.
+
+| Video | Cuts found | Missed | False | Vertical blurs found | False blurs |
+|---|---|---|---|---|---|
+| A `7655693661384068385`, dark, 60 fps | 12 of 20 | 8 | 1 | 5 of 18 | 0 |
+| B `7488248908641078536`, mixed blurs | 22 of 30 | 8 | 3 | none exist | 4, 1 more uncertain |
+| C `7471722667238837512`, 25 fps | 9 of 9 | 0 | 5 doubles | none exist | 0 |
+
+- **Hidden cuts:** the pass added 4, all in B, all real but 1-2 frames early, and none in A. Six
+  missed cuts fail only its 4-frame limit. The others fail on direction, contrast, sharpness or score.
+- **Blurs:** A's misses come from the missed cuts, cuts detected one frame early, and the contrast
+  and direction tests. B's false ones are blurs in several directions that pass as vertical.
+- **Margin:** the highest score inside a single shot is now 0.30 for a 4-frame blur and 0.33 for 5 or
+  6 (B, moving title letters), above the 0.29 threshold. No blur is there, so no cut was added.
+- **Doubles:** in C a blurred frame at the cut makes the next, sharp frame look like a second cut.
+  Slots merge the pair but five start 1-2 frames late.
+
+Tried outside the app: a 6-frame limit finds 6 more real cuts and 3 more of A's blurs, with no false
+cut and no change in the five earlier references. It also draws 3 more of B's mixed blurs as vertical.
