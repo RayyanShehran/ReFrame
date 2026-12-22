@@ -55,6 +55,8 @@ BLUR_FLOOR = 4  # Laplacian energy under which a tile of a sharp frame is too pl
 # A cut hidden by a blur: how much more the picture changes across the blur than next to it.
 # fk's six hidden cuts score 0.34+; 10,136 places inside single shots of five references, 0.24-.
 HIDDEN_CUT = 0.29
+# Most blurred frames in all: 200 ms.
+HIDDEN_FRAMES = 6
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -424,15 +426,17 @@ def hidden_cuts(np, frames, cut_frames, flash_events=(), deadline=math.inf):
         last = min(b for b in bounds if b > cut)
         before = side(range(cut - 1, max(first, cut - reach) - 1, -1))
         after = side(range(cut, min(last, cut + reach))) if before else None
-        if not after or before[0] + after[0] > BLUR_FRAMES:
+        if not after:
             continue
         step = float(np.abs(frames[cut] - frames[cut - 1]).mean())
         if not runs or cut - runs[-1][-1][1] > 1:
             runs.append([])
-        runs[-1].append((step, cut, before[1], after[1], first, last))
+        runs[-1].append((step, cut, before[0] + after[0], before[1], after[1], first, last))
     found = []
     for run in runs:
-        _, cut, a, b, first, last = max(run)
+        _, cut, blurred, a, b, first, last = max(run)
+        if blurred > HIDDEN_FRAMES:  # Checked per blur: per frame, it could split one in two.
+            continue
         span = b - a
         if a - span < first or b + span >= last:
             continue  # Too close to another cut to compare with its own shots.

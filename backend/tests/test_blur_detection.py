@@ -30,9 +30,9 @@ BLURRED_A, BLURRED_B = smear(A, 2, 0), smear(B, 2, 0)
 SHARP = clip(*[A] * 10, *[B] * 10)
 
 
-def across(before, after, a=BLURRED_A, b=BLURRED_B):
-    """Ten frames of each shot around a cut at 10, with this many blurred ones on each side."""
-    return clip(*[A] * (10 - before), *[a] * before, *[b] * after, *[B] * (10 - after))
+def across(before, after, a=BLURRED_A, b=BLURRED_B, length=10):
+    """`length` frames of each shot around a cut, with this many blurred ones on each side."""
+    return clip(*[A] * (length - before), *[a] * before, *[b] * after, *[B] * (length - after))
 
 
 @pytest.mark.parametrize("before, after", [(2, 1), (1, 2), (3, 4)])
@@ -99,6 +99,12 @@ def test_a_cut_hidden_by_a_short_blur_is_found_on_its_frame(before, after):
     assert pacing.hidden_cuts(np, across(before, after), []) == [10]
 
 
+@pytest.mark.parametrize("before, after, found", [(1, 4, [20]), (2, 4, [20]), (3, 4, [])])
+def test_a_long_blur_hides_a_cut_up_to_the_limit(before, after, found):
+    assert before + after <= pacing.HIDDEN_FRAMES or not found
+    assert pacing.hidden_cuts(np, across(before, after, length=20), []) == found
+
+
 def test_a_blur_inside_one_shot_is_not_a_cut():
     # A blur alone is never enough, whether the shot is still or the camera moves.
     assert pacing.hidden_cuts(np, across(2, 1, b=BLURRED_A)[:11], []) == []
@@ -120,13 +126,12 @@ def test_a_fast_pan_a_hard_cut_and_a_flash_add_no_hidden_cut():
     assert pacing.hidden_cuts(np, flash, []) == []
 
 
-def test_hidden_cuts_leave_known_cuts_flashes_and_long_blurs_alone():
+def test_hidden_cuts_leave_known_cuts_and_flashes_alone():
     frames = across(2, 1)
     assert pacing.hidden_cuts(np, frames, [10]) == []
     assert pacing.hidden_cuts(np, frames, [12]) == []  # The same cut, detected 2 frames late.
     event = pacing.FlashEvent(start_frame=9, frames=2, type="white", peak=250)
     assert pacing.hidden_cuts(np, frames, [], [event]) == []
-    assert pacing.hidden_cuts(np, across(3, 2), []) == []  # Longer than BLUR_FRAMES in all.
     with pytest.raises(TimeoutError):
         pacing.hidden_cuts(np, frames, [], deadline=0)
 

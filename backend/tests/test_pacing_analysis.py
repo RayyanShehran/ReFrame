@@ -369,6 +369,26 @@ def test_a_real_cut_hidden_by_a_blur_is_added_with_its_blur(tmp_path):
     assert result.candidate_cut_timestamps == [] and result.blurs == []
 
 
+@pytest.mark.parametrize("rate", [30, 60])
+def test_a_long_blur_is_the_same_at_30_and_60_fps(tmp_path, rate):
+    np = pytest.importorskip("numpy")
+    import camera_motion
+    from tests.test_blur_detection import smear
+    from tests.test_camera_motion import encode, scene
+
+    # One blurred 30 fps frame before the cut and four after it: 167 ms.
+    n = rate // 30
+    frames = scene(1, 20 * n) + scene(2, 20 * n)
+    for i in range(19 * n, 24 * n):
+        frames[i] = smear(frames[i], 6, 0).astype(frames[i].dtype)
+    path = encode(tmp_path / "long.mp4", frames, rate)
+    decoded = camera_motion.decode(path, tmp_path, time.monotonic() + 30)
+    assert len(decoded) == 40
+    assert pacing.hidden_cuts(np, decoded, []) == [20]
+    [blur] = pacing.blurs(np, decoded, [20])
+    assert (blur.before, blur.after) == (1, 4)
+
+
 def test_real_reference_rhythm_is_measured_from_its_audio(tmp_path):
     np = pytest.importorskip("numpy")
     import wave
