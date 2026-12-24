@@ -39,6 +39,7 @@ FRAMING_VERSION = "sdr-eq-mp4-v6"
 STYLE_VERSION = "sdr-eq-mp4-v7"
 ANIMATION_VERSION = "sdr-eq-mp4-v8"
 BLUR_VERSION = "sdr-eq-mp4-v14"
+BLACK_VERSION = "sdr-eq-mp4-v15"
 FLASH_VERSION = "sdr-eq-mp4-v13"  # v9-v12 are the sequence, grading and camera-motion renders.
 TOTAL_SECONDS = 300
 MAX_BYTES = 100 * 1024 * 1024
@@ -248,7 +249,9 @@ def specification(
         grading=grade,
         framing=saved_framing,
         sequence=sequence,
-        renderer_version=BLUR_VERSION
+        renderer_version=BLACK_VERSION
+        if sequence and any(slot.black_in or slot.black_out for slot in sequence.slots)
+        else BLUR_VERSION
         if sequence and any(slot.blur_in or slot.blur_out for slot in sequence.slots)
         else FLASH_VERSION
         if sequence and any(slot.flash for slot in sequence.slots)
@@ -609,6 +612,24 @@ def blur_filter(slot, width, offset=0, frames=None):
     return ",".join(["format=yuv420p", *filters]) if filters else ""
 
 
+def black_filter(slot, offset=0, frames=None):
+    """A black fill over a slot's `black_in` first and `black_out` last frames.
+
+    `offset` and `frames` are the rendered part of the slot, as in `blur_filter`. Returns "" when
+    no black frame is rendered.
+    """
+    frames = slot.duration_frames - offset if frames is None else frames
+    boxes = []
+    for start, end in (
+        (0, slot.black_in or 0),
+        (slot.duration_frames - (slot.black_out or 0), slot.duration_frames),
+    ):
+        first, last = max(0, start - offset), min(frames, end - offset) - 1
+        if first <= last:
+            boxes.append(f"drawbox=c=black:t=fill:enable='between(n,{first},{last})'")
+    return ",".join(boxes)
+
+
 def flash_filter(flash, duration, offset=0, frames=None):
     """A solid-colour fill per flash frame over a slot's last `flash.frames` of `duration` frames.
 
@@ -854,6 +875,13 @@ def assemble_sequence(
         if blur:
             # Inside any bars, like camera motion, and after it.
             after.insert(len(after) - 1 if final and padded else len(after), blur)
+        # Over any bars and the blur; a flash after the black covers it.
+        black = black_filter(
+            binding_slot,
+            slot.source_start_frame - binding_slot.source_start_frame,
+            slot.duration_frames,
+        )
+        after += [black] if black else []
         if binding_slot.flash:
             flash = flash_filter(
                 binding_slot.flash,
