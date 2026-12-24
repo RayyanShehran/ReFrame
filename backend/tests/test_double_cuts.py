@@ -84,6 +84,13 @@ def analysed(monkeypatch, frames, detected, scdet=()):
     )
 
 
+def test_a_cut_on_the_last_frame_needs_scdet(monkeypatch):
+    frames = changing({10: 80, 38: 50, 39: 60})
+    assert analysed(monkeypatch, frames, [10, 39])[0] == [10]
+    assert analysed(monkeypatch, frames, [10, 38])[0] == [10, 38]  # The last but one stays.
+    assert analysed(monkeypatch, frames, [10, 39], [39 / 30])[0] == [10, 39]
+
+
 def test_the_detected_cuts_are_kept_and_the_doubles_listed(monkeypatch):
     frames = changing({10: 60, 11: 20, 20: 30, 22: 36})
     detected, *_, found = analysed(monkeypatch, frames, [10, 20, 22], [10 / 30, 11 / 30])

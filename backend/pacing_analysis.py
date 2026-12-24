@@ -619,6 +619,12 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
         detected = sorted([*detected, *hidden])
         cuts = sorted([*cuts, *hidden])
     detected = centred_cuts(np, frames, detected, cuts, flash_events, deadline)
+    # On the last frame there is nothing to compare a cut with: only scdet's stay there.
+    detected = [
+        cut
+        for cut in detected
+        if cut < len(frames) - 1 or any(abs(t * 30 - cut) <= SAME_CUT_FRAMES for t in scdet_cuts)
+    ]
     cut_times = merged_cuts(scdet_cuts, detected, duration)
     doubles = double_cuts(np, frames, cut_times, duration, flash_events)
     cuts = [round(t * 30) for t in cut_times if t not in doubles]
