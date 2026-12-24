@@ -7,13 +7,16 @@ import pytest
 from pydantic import ValidationError
 
 import clip_library
+import color_analysis as color
 import color_recipe
 import color_transfer as transfer
 import grading
 import projects
+import sequence
 from references import ReferenceError
 from tests.test_color_analysis import local as color_fixture
 from tests.test_color_recipe import seed_analyses
+from tests.test_reanalysis import project, save
 
 
 @pytest.fixture
@@ -156,3 +159,74 @@ def test_worker_publication_rejects_changed_revision_and_preserves_prior(local, 
     assert exc.value.code == "revision_conflict"
     assert not grading.get_operation(id).entries
     grading.clean_stage(operation.operation_id)
+
+
+def test_a_moved_slot_blocks_neither_other_edits_nor_its_own_rematch(local, monkeypatch):
+    client, id, slots = project(local)
+    clip = clip_library.read(id).clips[0]
+    binding = color_recipe.ReferenceBinding(
+        source=color.source(id)["identity"],
+        operation_id=uuid.uuid4(),
+        schema_version=1,
+        algorithm_version="fixture",
+        analyzed_at=projects.now(),
+    )
+    monkeypatch.setattr(grading, "reference_binding", lambda *_, **__: binding)
+    monkeypatch.setattr(color, "source", lambda *_: {"path": "unused"})
+
+    def matched(slot=None):
+        return grading.Match(
+            key=f"slot:{slot['id']}" if slot else f"clip:{clip.id}",
+            clip_id=clip.id,
+            source_hash=clip.sha256,
+            reference=binding,
+            slot_id=slot and slot["id"],
+            sequence_revision=slot and 2,
+            source_interval=slot
+            and (slot["source_start_frame"] / 30, slot["source_end_frame"] / 30),
+            reference_interval=slot
+            and (slot["reference_start_frame"] / 30, slot["reference_end_frame"] / 30),
+            model=transfer.fit(textured(), textured(0.1)),
+            ffmpeg_version="fixture",
+            prepared_at=projects.now(),
+        )
+
+    with projects.database() as db:
+        for match in [matched(), matched(slots[0]), matched(slots[1])]:
+            db.execute(
+                "INSERT INTO color_matches VALUES(?,?,?)", (id, match.key, match.model_dump_json())
+            )
+    first, second, third = (slot["id"] for slot in slots)
+    url = f"/api/projects/{id}/grading"
+    body = {
+        "expected_revision": 0,
+        "mode": "transfer",
+        "controls": {f"slot:{first}": {"strength": 0.7}, f"slot:{second}": {"strength": 0.7}},
+        "shot_slots": [first, second],
+    }
+    assert client.post(url, json=body).status_code == 200
+
+    moved = [slots[0] | {"source_start_frame": slots[0]["source_start_frame"] + 1}, *slots[1:]]
+    save(client, id, moved)
+    body["expected_revision"] = 1
+    body["controls"][f"slot:{second}"] = {"strength": 0.4}
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    settings = response.json()["settings"]
+    assert settings["controls"][f"slot:{first}"]["strength"] == 0.7
+    assert settings["controls"][f"slot:{second}"]["strength"] == 0.4
+    assert settings["shot_slots"] == [first, second]
+
+    # The old match is never used, and only the moved slot is matched again.
+    saved = sequence.read(id).sequence
+    with pytest.raises(ReferenceError, match="Slot 1") as stale:
+        grading.snapshot(id, [clip.id], saved.slots)
+    assert stale.value.status_code == 409
+    request = grading.Prepare(
+        expected_revision=2, shot_slots=[first], expected_sequence_revision=saved.revision
+    )
+    _, data = grading.begin_operation(id, request)
+    assert [target["key"] for target in data["targets"]] == [f"slot:{first}"]
+    # A slot without a valid match still cannot be newly selected.
+    body |= {"expected_revision": 2, "shot_slots": [first, second, third]}
+    assert client.post(url, json=body).status_code == 409
