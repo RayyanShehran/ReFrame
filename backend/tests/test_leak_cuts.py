@@ -181,6 +181,19 @@ def test_other_effects_next_to_a_leak_are_as_without_the_step(tmp_path, monkeypa
     assert [start for start in starts(found) if start <= 40] == [0, 34]
 
 
+def test_a_new_cut_never_makes_a_61st_slot(monkeypatch):
+    from tests.test_double_cuts import analysed as detect
+
+    frames = np.stack(lit(shots(34, 36), 30)).astype(np.float32)
+    monkeypatch.setattr(beats, "MAX_SLOTS", 2)
+    assert detect(monkeypatch, frames, [])[0] == [34]
+    detected, *_, skipped = detect(monkeypatch, frames, [15])
+    assert (detected, skipped) == ([15], [])
+    # Moving a cut adds no slot.
+    detected, *_, skipped = detect(monkeypatch, frames, [31])
+    assert (detected, skipped) == ([31, 34], [31 / 30])
+
+
 def test_without_numpy_the_scdet_cuts_stay(monkeypatch):
     import camera_motion
 

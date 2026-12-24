@@ -785,6 +785,8 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
     times = {math.floor(t * 30 + 0.5): t for t in cut_times if t not in doubles}
     blurred = [event.cut_frame for event in blur_events]
     added, skipped = leak_cuts(np, frames, list(times), blurred, flash_events, deadline)
+    if len(added) > len(skipped) and len(times) + len(added) - len(skipped) >= beats.MAX_SLOTS:
+        added, skipped = [], []  # More cuts could make a 61st slot.
     detected = sorted([*detected, *added])
     cut_times = sorted([*cut_times, *(cut / 30 for cut in added)])
     doubles = sorted([*doubles, *(times[cut] for cut in skipped)])
