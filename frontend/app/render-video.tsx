@@ -103,6 +103,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   block(captionState.busy, "captions", "Wait for the caption operation to finish.");
   block(!captionMatches, "captions", "Explicitly rebind and save captions for this render mode in the Captions panel.");
   block(!framingState.ready, "framing", "Load valid saved framing before rendering.");
+  block(sequence && framingState.refresh, "framing", `Update the framing of slot ${framingState.refresh?.slots.join(", ")} before rendering.`);
   block(framingState.dirty, "framing", "Save your unsaved framing changes before rendering.");
   block(framingState.busy, "framing", "Wait for the framing operation to finish.");
   block(motionBusy, "export", "Wait for the camera motion setting to save.");

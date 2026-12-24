@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { FramingControls } from "./framing-controls";
+import { FramingControls, type FramingState } from "./framing-controls";
+import { SlotNotice } from "./slot-notice";
 
 const initial = { status: "default", settings: { schema_version: 1, revision: 0, format: "original", fit: "fit", horizontal: .5, vertical: .5 } };
 const geometry = { display_width: 640, display_height: 360, original_width: 640, original_height: 360 };
@@ -122,4 +124,34 @@ it("chooses default embedded-bar removal from a segmented radio group and saves 
   fireEvent.click(screen.getByRole("button", { name: "Save framing" }));
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ bars: "auto" });
+});
+
+const slotIds = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"];
+const wide = { fit: "fill", horizontal: .2, vertical: .5, zoom: 1, bars: "auto" };
+it("names a slot whose range moved and refreshes its saved framing without touching the draft", async () => {
+  const decision = (start: number) => ({ insets: [0, 0, 0, 0], note: "", clip_id: slotIds[0], start_frame: start, end_frame: start + 30 });
+  // The third framed slot was removed from the sequence; the second one moved by three frames.
+  const saved = { status: "ready", settings: { ...initial.settings, revision: 3, format: "square", fit: "automatic", bars: "auto", canvas: [720, 720], slots: { [slotIds[1]]: wide, [slotIds[2]]: wide }, decisions: { [slotIds[0]]: decision(0), [slotIds[1]]: decision(60), [slotIds[2]]: decision(90) } } };
+  const posted: { expected_revision: number; fit: string; slots: object }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    if (url.includes("/source")) return ok(geometry);
+    if (options.method !== "POST") return ok(saved);
+    posted.push(JSON.parse(String(options.body)));
+    return ok({ ...saved, settings: { ...saved.settings, revision: 4, slots: posted[0].slots, decisions: { [slotIds[0]]: decision(0), [slotIds[1]]: decision(63) } } });
+  }));
+  const sequence = { revision: 2, ready: true, dirty: false, busy: false, slots: [{ id: slotIds[0], clip: slotIds[0], start: 0, end: 30 }, { id: slotIds[1], clip: slotIds[0], start: 63, end: 93 }] };
+  function Host() {
+    const [state, setState] = useState<FramingState>({ revision: null, ready: false, dirty: false, busy: false });
+    return <><FramingControls projectId="one" sequence={sequence} onState={setState} /><SlotNotice framing={state.refresh} busy={state.busy} /></>;
+  }
+  render(<Host />);
+  const update = await screen.findByRole("button", { name: "Update slot 2" });
+  expect(update.closest(".banner")).toHaveTextContent("Slot 2 changed, so its framing needs updating");
+  fireEvent.change(screen.getByLabelText("How footage fits"), { target: { value: "fit" } });
+  fireEvent.click(update);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Update slot 2" })).not.toBeInTheDocument());
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ expected_revision: 3, fit: "automatic", slots: { [slotIds[1]]: wide } });
+  expect(Object.keys(posted[0].slots)).toEqual([slotIds[1]]);
+  expect(screen.getByLabelText("How footage fits")).toHaveValue("fit");
 });

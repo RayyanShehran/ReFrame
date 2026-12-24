@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { WorkspaceSection, useWorkspaceReport, useWorkspaceNavigation } from "./guided-workspace";
-import { GradingControls, SlotRematch, initialGrading, type GradingState } from "./grading-controls";
+import { GradingControls, initialGrading, type GradingState } from "./grading-controls";
 import { FramePreview } from "./frame-preview";
 import { RenderVideo } from "./render-video";
 import { SequenceEditor, emptySequence, type SequenceState } from "./sequence-editor";
@@ -10,6 +10,7 @@ import { EditPlan, PlanState } from "./edit-plan";
 import { AudioChoices, AudioState } from "./audio-choices";
 import { CaptionEditor, CaptionState } from "./caption-editor";
 import { FramingControls, FramingState } from "./framing-controls";
+import { SlotNotice } from "./slot-notice";
 import { Badge, Banner, Details } from "./ui";
 
 type Values = { brightness: number; contrast: number; saturation: number };
@@ -112,7 +113,8 @@ export function ColorRecipe({ projectId, analysesReady, footageDuration = null, 
   const activeReady = song || (grading.mode === "basic" ? result?.status === "ready" : grading.ready);
   const activeDirty = grading.dirty || (grading.mode === "basic" && dirty);
   const activeBusy = grading.busy || (grading.mode === "basic" && busy);
-  return <>{!song && <WorkspaceSection section="style"><SlotRematch grading={grading} />
+  const slotNotice = <SlotNotice color={song ? undefined : grading.rematch} framing={framingState.refresh} busy={grading.busy || framingState.busy} />;
+  return <>{!song && <WorkspaceSection section="style">{slotNotice}
     <div className="color-workbench">
     <GradingControls projectId={projectId} sourceKey={sourceKey} analysesReady={analysesReady} sequence={sequenceState} onState={setGrading} />
     <FramePreview key={`preview-${projectId}`} projectId={projectId} duration={footageDuration} grading={grading} revision={activeRevision} recipeReady={activeReady} recipeDirty={activeDirty} recipeBusy={activeBusy} framing={framingState} />
@@ -152,13 +154,13 @@ export function ColorRecipe({ projectId, analysesReady, footageDuration = null, 
       <p className="hint">Saved {recipe.updated_at} · {recipe.suggestion_algorithm_version}</p></>}</Details>
     </section></details>
 
-    </WorkspaceSection>}<WorkspaceSection section="cuts">{!song && <SlotRematch grading={grading} />}{!song && <details><summary>Single-clip cut plan</summary><EditPlan key={`plan-${projectId}`} projectId={projectId} recipeReady={activeReady && !activeDirty && !activeBusy} onState={setPlanState} /></details>}<SequenceEditor projectId={projectId} onState={setSequenceState} song={song} /></WorkspaceSection>
+    </WorkspaceSection>}<WorkspaceSection section="cuts">{slotNotice}{!song && <details><summary>Single-clip cut plan</summary><EditPlan key={`plan-${projectId}`} projectId={projectId} recipeReady={activeReady && !activeDirty && !activeBusy} onState={setPlanState} /></details>}<SequenceEditor projectId={projectId} onState={setSequenceState} song={song} /></WorkspaceSection>
     <WorkspaceSection section="audio">
     <AudioChoices sourceKey={sourceKey} key={`audio-${projectId}`} projectId={projectId} onState={setAudioState} song={song} /></WorkspaceSection><WorkspaceSection section="captions">
     <CaptionEditor song={song} sourceKey={sourceKey} key={`captions-${projectId}`} projectId={projectId} planState={planState} sequenceState={sequenceState} onState={setCaptionState} appearance={{ gradingRevision: grading.revision, recipeRevision: activeRevision, recipeReady: activeReady, recipeDirty: activeDirty, recipeBusy: activeBusy, framing: framingState }} />
     </WorkspaceSection><WorkspaceSection section="export">
-    <div className="export-workbench">{!song && <SlotRematch grading={grading} />}<RenderVideo grading={song ? undefined : grading} savedStrength={grading.mode === "basic" ? recipe?.strength : undefined} savedValues={grading.mode === "basic" ? recipe?.selected : undefined} framingState={framingState} projectId={projectId} revision={activeRevision} recipeReady={activeReady} dirty={activeDirty} busy={activeBusy} planState={planState} sequenceState={sequenceState} audioState={audioState} captionState={captionState} song={song} />
-    </div></WorkspaceSection><WorkspaceSection section="framing"><FramingControls key={`framing-${projectId}`} projectId={projectId} grading={grading} onState={setFramingState} />
+    <div className="export-workbench">{slotNotice}<RenderVideo grading={song ? undefined : grading} savedStrength={grading.mode === "basic" ? recipe?.strength : undefined} savedValues={grading.mode === "basic" ? recipe?.selected : undefined} framingState={framingState} projectId={projectId} revision={activeRevision} recipeReady={activeReady} dirty={activeDirty} busy={activeBusy} planState={planState} sequenceState={sequenceState} audioState={audioState} captionState={captionState} song={song} />
+    </div></WorkspaceSection><WorkspaceSection section="framing">{slotNotice}<FramingControls sequence={sequenceState} key={`framing-${projectId}`} projectId={projectId} grading={grading} onState={setFramingState} />
     {song && <FramePreview song key={`preview-${projectId}`} projectId={projectId} duration={footageDuration} grading={{ ...initialGrading, ready: true, choices: sequenceState.choices ?? [], sequenceRevision: sequenceState.revision }} revision={0} recipeReady recipeDirty={false} recipeBusy={false} framing={framingState} />}
   </WorkspaceSection></>;
 }

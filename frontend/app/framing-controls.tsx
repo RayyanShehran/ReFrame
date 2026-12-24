@@ -4,6 +4,8 @@ import Image from "next/image";
 import type { GradingState } from "./grading-controls";
 import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./guided-workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SequenceState } from "./sequence-editor";
+import type { SlotUpdate } from "./slot-notice";
 import { Badge, Banner, Details } from "./ui";
 
 export const formatLabels = { original: "Original", reference: "Reference aspect", portrait: "Portrait", square: "Square", landscape: "Landscape" };
@@ -13,10 +15,10 @@ type Choices = { format: Format; fit: "fit" | "fill" | "automatic"; horizontal: 
 const automaticSlot: SlotChoices = { fit: "automatic", horizontal: .5, vertical: .5, zoom: 1, bars: "auto" };
 type Picture = { width: number; height: number; png_base64: string };
 type SlotPreview = { edited: Picture; framing_note?: string; framing_revision: number; grading_revision?: number; slot_id?: string; inspected?: string };
-type Settings = Choices & { schema_version: 1; revision: number; canvas?: [number, number] | null; decisions?: Record<string, { insets: number[]; note: string }> };
+type Settings = Choices & { schema_version: 1; revision: number; canvas?: [number, number] | null; decisions?: Record<string, { insets: number[]; note: string; clip_id?: string; start_frame?: number; end_frame?: number }> };
 type Result = { status: "default" | "ready"; settings: Settings };
 type Geometry = { display_width: number; display_height: number; original_width: number; original_height: number };
-export type FramingState = { ready: boolean; dirty: boolean; busy: boolean; revision: number | null; format?: Format; dimensions?: string; fit?: "fit" | "fill" | "automatic" };
+export type FramingState = { ready: boolean; dirty: boolean; busy: boolean; revision: number | null; format?: Format; dimensions?: string; fit?: "fit" | "fill" | "automatic"; refresh?: SlotUpdate };
 const defaults: Choices = { format: "original", fit: "fit", horizontal: .5, vertical: .5 };
 const sizes = { portrait: [720, 1280], square: [720, 720], landscape: [1280, 720] } as const;
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -44,7 +46,7 @@ function dimensions(choices: Choices, geometry: Geometry | null) {
 
 const editable = (s: Settings): Choices => ({ format: s.format, fit: s.fit, horizontal: s.horizontal, vertical: s.vertical, bars: s.bars ?? "off", slots: s.slots ?? {} });
 
-export function FramingControls({ projectId, onState, grading }: { projectId: string; onState: (state: FramingState) => void; grading?: GradingState }) {
+export function FramingControls({ projectId, onState, grading, sequence }: { sequence?: SequenceState; projectId: string; onState: (state: FramingState) => void; grading?: GradingState }) {
   const navigation = useWorkspaceNavigation();
   const [selection, setSelection] = useState({ key: "", slot: "" });
   const selectedId = navigation?.selection?.kind === "slot" ? navigation.selection.id : null;
@@ -60,6 +62,11 @@ export function FramingControls({ projectId, onState, grading }: { projectId: st
   const geometryAction = useRef<AbortController | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const dirty = !!result && JSON.stringify(draft) !== JSON.stringify(editable(result.settings));
+  // A slot whose footage range changed after its framing was saved; rendering refuses the old framing.
+  const ranges = sequence?.slots;
+  const movedKey = JSON.stringify((ranges ?? []).flatMap((s, i) => { const d = result?.settings.decisions?.[s.id]; return s.clip && d && (d.clip_id !== s.clip || d.start_frame !== s.start || d.end_frame !== s.end) ? [i + 1] : []; }));
+  // Framing saved for a slot that was removed since would be refused, so it is left out.
+  const present = useCallback((choices: Choices): Choices => ({ ...choices, slots: Object.fromEntries(Object.entries(choices.slots ?? {}).filter(([id]) => !ranges?.length || ranges.some(s => s.id === id))) }), [ranges]);
   const slot = choice?.slotId ? draft.slots?.[choice.slotId] ?? { ...automaticSlot, fit: draft.fit, bars: draft.bars ?? "off", horizontal: draft.horizontal, vertical: draft.vertical } : null;
   function changeSlot(changes: Partial<SlotChoices>) { if (choice?.slotId && slot) setDraft({ ...draft, slots: { ...draft.slots, [choice.slotId]: { ...slot, ...changes } } }); }
   async function updatePreview() {
@@ -76,7 +83,17 @@ export function FramingControls({ projectId, onState, grading }: { projectId: st
     finally { clearTimeout(timer); if (previewAction.current === controller) { previewAction.current = null; setPreviewBusy(false); } }
   }
   useEffect(() => () => { previewAction.current?.abort(); previewAction.current = null; setPreviewBusy(false); setPreview(null); }, [projectId, choice?.key, choice?.version, result?.settings.revision, grading?.revision]);
-  useEffect(() => { onState({ ready: !!result, dirty, busy, revision: result?.settings.revision ?? null, format: result?.settings.format, fit: result?.settings.fit, dimensions: result ? dimensions(result.settings, geometry) : undefined }); }, [result, dirty, busy, geometry, onState]);
+  // Saves the saved choices again for the new ranges; an open draft stays as it is.
+  const refresh = useCallback(async () => {
+    if (action.current || !result) return;
+    const controller = new AbortController(); action.current = controller; setBusy(true); setError("");
+    try {
+      const r = parse(await request(projectId, controller.signal, { ...present(editable(result.settings)), expected_revision: result.settings.revision }));
+      if (!controller.signal.aborted) { setResult(r); setDraft(draft => JSON.stringify(draft) === JSON.stringify(editable(result.settings)) ? editable(r.settings) : draft); }
+    } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error && cause.name !== "AbortError" ? cause.message : "Request timed out. Reload saved framing before retrying."); }
+    finally { if (action.current === controller) { action.current = null; if (!controller.signal.aborted) setBusy(false); } }
+  }, [projectId, result, present]);
+  useEffect(() => { onState({ ready: !!result, dirty, busy, revision: result?.settings.revision ?? null, format: result?.settings.format, fit: result?.settings.fit, dimensions: result ? dimensions(result.settings, geometry) : undefined, ...(movedKey === "[]" ? {} : { refresh: { slots: JSON.parse(movedKey), error, run: refresh } }) }); }, [result, dirty, busy, geometry, onState, movedKey, error, refresh]);
   const selectedClipId = choice?.clipId;
   const loadGeometry = useCallback(async (signal: AbortSignal) => {
     try {
@@ -95,7 +112,7 @@ export function FramingControls({ projectId, onState, grading }: { projectId: st
     if (action.current) return;
     const controller = new AbortController(); action.current = controller; setBusy(true); setError("");
     try {
-      const r = parse(await request(projectId, controller.signal, save ? { ...draft, expected_revision: result?.settings.revision } : undefined));
+      const r = parse(await request(projectId, controller.signal, save ? { ...present(draft), expected_revision: result?.settings.revision } : undefined));
       if (!controller.signal.aborted) { setResult(r); setDraft(editable(r.settings)); }
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error && cause.name !== "AbortError" ? cause.message : "Request timed out. Reload saved framing before retrying."); }
     finally { if (action.current === controller) { action.current = null; if (!controller.signal.aborted) setBusy(false); } }
@@ -116,7 +133,7 @@ export function FramingControls({ projectId, onState, grading }: { projectId: st
   const slotFill = slot?.fit === "fill" || (slot?.fit === "automatic" && retained >= .72);
   const slotFactor = canvas && activeSize ? Math.max(canvas[0]/activeSize[0],canvas[1]/activeSize[1]) * (slot?.zoom ?? 1) : 0;
   const slotMovement = canvas && activeSize ? activeSize.map((n,i) => Math.ceil(n*slotFactor/2-1e-9)*2-canvas[i]) : [0,0];
-  useWorkspaceReport("framing-settings", "framing", busy ? "Working" : error ? "Needs attention" : !!result ? dirty ? "Needs input" : "Ready" : "Needs input", "Saving or loading framing…", dirty);
+  useWorkspaceReport("framing-settings", "framing", busy ? "Working" : error || movedKey !== "[]" ? "Needs attention" : !!result ? dirty ? "Needs input" : "Ready" : "Needs input", "Saving or loading framing…", dirty);
   return <section className="reference-section" aria-label="Output framing">
     <h3>Output framing</h3>
     <p className="panel-scope">Canvas size and how each clip fits it.</p>

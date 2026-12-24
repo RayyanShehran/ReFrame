@@ -22,7 +22,7 @@ function spacing(m: Music) {
 }
 type Result = { status: "empty" | "incomplete" | "ready" | "stale"; sequence: Sequence | null; message: string | null };
 type Draft = { id: string; clip_id: string | null; start: string; duration: string; reference_start_frame?: number | null; reference_end_frame?: number | null };
-export type SequenceState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; duration?: number; choices?: PreviewChoice[] };
+export type SequenceState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; duration?: number; choices?: PreviewChoice[]; slots?: { id: string; clip: string | null; start: number; end: number }[] };
 export const emptySequence: SequenceState = { revision: null, ready: false, dirty: false, busy: false };
 const integer = (n: unknown, min: number, max: number) => Number.isSafeInteger(n) && Number(n) >= min && Number(n) <= max;
 function parse(data: unknown): Result {
@@ -47,7 +47,9 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   const ready = result?.status === "ready";
   // Song projects have no Color section, so the framed preview takes its saved slots from here.
   const choicesKey = song && sequence ? JSON.stringify(sequence.slots.filter(s => s.clip_id).map((s, i) => ({ key: `slot:${s.id}`, name: `Slot ${i + 1} · ${clips.find(c => c.id === s.clip_id)?.name ?? "footage"}`, clipId: s.clip_id!, slotId: s.id, start: s.source_start_frame / 30, end: s.source_end_frame / 30 }))) : "";
-  useEffect(() => { onState({ revision, ready, dirty, busy, duration: sequence ? sequence.output_frames / 30 : undefined, ...(choicesKey ? { choices: JSON.parse(choicesKey) } : {}) }); }, [onState, revision, ready, dirty, busy, sequence, choicesKey]);
+  // The saved footage range of every slot, in frames.
+  const rangesKey = JSON.stringify(sequence?.slots.map(s => ({ id: s.id, clip: s.clip_id, start: s.source_start_frame, end: s.source_end_frame })) ?? []);
+  useEffect(() => { onState({ revision, ready, dirty, busy, slots: JSON.parse(rangesKey), duration: sequence ? sequence.output_frames / 30 : undefined, ...(choicesKey ? { choices: JSON.parse(choicesKey) } : {}) }); }, [onState, revision, ready, dirty, busy, sequence, choicesKey, rangesKey]);
   useWorkspaceReport("sequence", "cuts", busy ? "Working" : ready && !dirty ? "Ready" : error || result?.status === "stale" ? "Needs attention" : "Needs input", undefined, dirty);
   function restore(data: unknown) {
     setReview(null); const value = parse(data); setResult(value); setCut(savedCut(value.sequence?.music)); setSlots(drafts(value.sequence?.slots ?? [])); setSelected(previous => value.sequence?.slots.some(s => s.id === previous) ? previous : value.sequence?.slots[0]?.id ?? ""); setConfirm(false); setError("");

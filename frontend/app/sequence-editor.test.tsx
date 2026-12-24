@@ -38,7 +38,8 @@ it("keeps trimmed drafts across slots, rejects short ranges, saves frames and re
   fireEvent.click(screen.getByRole("button", { name: /Slot 1 ·/ }));
   expect(screen.getByRole("spinbutton", { name: "Start (seconds)" })).toHaveValue(2);
   fireEvent.click(screen.getByRole("button", { name: "Save sequence" }));
-  await waitFor(() => expect(onState).toHaveBeenLastCalledWith({ revision: 2, ready: true, dirty: false, busy: false, duration: 3 }));
+  await waitFor(() => expect(onState).toHaveBeenLastCalledWith({ revision: 2, ready: true, dirty: false, busy: false, duration: 3,
+    slots: [{ id: slots[0].id, clip: a, start: 60, end: 90 }, { id: slots[1].id, clip: b, start: 0, end: 30 }, { id: slots[2].id, clip: a, start: 0, end: 30 }] }));
   view.unmount();
   render(<SequenceEditor projectId="project" onState={onState} />);
   expect(await screen.findByRole("spinbutton", { name: "Start (seconds)" })).toHaveValue(2);

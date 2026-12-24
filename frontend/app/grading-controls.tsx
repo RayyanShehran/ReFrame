@@ -5,7 +5,8 @@ import { clipRequest, readLibrary, type SourceClip } from "./clip-library";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./guided-workspace";
 import type { SequenceState } from "./sequence-editor";
-import { Badge, Banner, Button, Details } from "./ui";
+import type { SlotUpdate } from "./slot-notice";
+import { Badge, Banner, Details } from "./ui";
 
 export const colorModes = { original: "Original / no color adjustment", basic: "Basic adjustments", transfer: "Reference color transfer" };
 export type ColorMode = keyof typeof colorModes;
@@ -16,7 +17,7 @@ type Entry = { valid: boolean; message: string | null; match: { key: string; cli
 type Operation = MediaOperation & { settings: Settings; entries: Entry[]; completed: number; total: number };
 type Slot = { id: string; clip_id: string | null; source_start_frame: number; source_end_frame: number; reference_start_frame: number | null; reference_end_frame: number | null };
 export type PreviewChoice = { key: string; name: string; clipId: string; slotId?: string; start: number; end: number; version?: string };
-export type GradingState = { revision: number; mode: ColorMode; ready: boolean; dirty: boolean; busy: boolean; sequenceReady: boolean; choices: PreviewChoice[]; sequenceRevision: number | null; version?: string; rematch?: { slots: number[]; error: string; run: () => void } };
+export type GradingState = { revision: number; mode: ColorMode; ready: boolean; dirty: boolean; busy: boolean; sequenceReady: boolean; choices: PreviewChoice[]; sequenceRevision: number | null; version?: string; rematch?: SlotUpdate };
 export const initialGrading: GradingState = { revision: 0, mode: "basic", ready: false, dirty: false, busy: false, sequenceReady: false, choices: [], sequenceRevision: null };
 const refinements = [
   ["shadows", "Shadow tone", -.1, .1], ["midtones", "Midtone tone", -.1, .1], ["highlights", "Highlight tone", -.1, .1],
@@ -30,15 +31,6 @@ function parse(data: unknown): Operation {
   for (const c of Object.values(s.controls)) if (!c || !Number.isFinite(c.strength) || c.strength < 0 || c.strength > 1 || refinements.some(([key, , min, max]) => !Number.isFinite(c[key]) || c[key] < min || c[key] > max)) throw new Error("Invalid saved color controls.");
   for (const e of o.entries) if (typeof e.valid !== "boolean" || !/^(clip|slot):[0-9a-f-]{36}$/.test(e.match?.key) || !/^[0-9a-f-]{36}$/.test(e.match.clip_id) || !/^[0-9a-f]{64}$/.test(e.match.source_hash) || !Array.isArray(e.match.model?.warnings)) throw new Error("Invalid prepared color match.");
   return o;
-}
-/** Says which slots need their color matched again after an edit, with the button that does it. */
-export function SlotRematch({ grading }: { grading: GradingState }) {
-  if (!grading.rematch) return null;
-  const { slots, error, run } = grading.rematch, one = slots.length === 1;
-  const names = one ? `slot ${slots[0]}` : `slots ${slots.slice(0, -1).join(", ")} and ${slots.at(-1)}`;
-  return <WorkspaceSurface name="footer"><Banner tone="warning" role="status" className="slot-rematch"><span>S{names.slice(1)} changed, so {one ? "its color needs" : "their colors need"} matching again before you can render. Your color edits are kept.</span>
-    <Button disabled={grading.busy} onClick={run}>{grading.busy ? "Matching colors…" : `Match ${names} again`}</Button>
-    {error && !grading.busy && <span role="alert">{error}</span>}</Banner></WorkspaceSurface>;
 }
 export function GradingControls({ projectId, sourceKey, analysesReady, sequence, onState }: { projectId: string; sourceKey: string; analysesReady: boolean; sequence: SequenceState; onState: (state: GradingState) => void }) {
   const { operation, error, starting, start, refresh } = useMediaOperation(projectId, "grading", parse, 360);

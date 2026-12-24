@@ -359,8 +359,8 @@ footer { color: var(--secondary); padding-top: 40px; font-size: 12px; }
 .editor-inspector-body { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:8px 16px 24px; }
 .editor-inspector-footer { position:sticky; bottom:0; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; padding:12px 16px; border-top:1px solid var(--color-border); background:var(--color-bg); }
 .editor-inspector-footer:empty { display:none; }
-.slot-rematch { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.shell .editor-inspector-footer .slot-rematch { order:-1; flex:1 1 100%; margin:0; }
+.slot-notice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.shell .editor-inspector-footer .slot-notice { order:-1; flex:1 1 100%; margin:0; }
 .editor-unsaved { margin:8px 0 0; }
 .editor-inspector .workspace-section-title { margin:4px 0 12px; }
 

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { GradingControls, SlotRematch, defaultControls, initialGrading, type GradingState } from "./grading-controls";
+import { GradingControls, defaultControls, initialGrading, type GradingState } from "./grading-controls";
+import { SlotNotice } from "./slot-notice";
 const id = "11111111-1111-4111-8111-111111111111", hash = "a".repeat(64), key = `clip:${id}`;
 const metadata = { filename: "texture.mp4", size_bytes: 1000, duration_seconds: 3, width: 320, height: 180, video_codec: "h264", has_audio: true, audio_codec: "aac", frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" };
 const library = { clips: [{ id, name: "Texture", primary: true, available: true, sha256: hash, metadata }], total_bytes: 1000, max_clips: 10, max_bytes: 500 * 1024 * 1024 };
@@ -64,7 +65,7 @@ const slotSettings = (slots = slotIds) => ({ schema_version: 1, revision: 4, mod
 /** The color panel with the notice the editor shows next to Save and Render. */
 function Panel({ revision = 1 }: { revision?: number }) {
   const [grading, setGrading] = useState<GradingState>(initialGrading);
-  return <><GradingControls projectId={id} sourceKey="" analysesReady sequence={{ revision, ready: true, dirty: false, busy: false }} onState={setGrading} /><SlotRematch grading={grading} /></>;
+  return <><GradingControls projectId={id} sourceKey="" analysesReady sequence={{ revision, ready: true, dirty: false, busy: false }} onState={setGrading} /><SlotNotice color={grading.rematch} busy={grading.busy} /></>;
 }
 it("names a moved slot, matches only it with unsaved edits in place, then saves those edits", async () => {
   let saved = { ...empty, status: "ready", settings: slotSettings(), entries: [entry, slotEntry(slotIds[0]), slotEntry(slotIds[1], false)] };
