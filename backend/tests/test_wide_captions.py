@@ -110,6 +110,48 @@ def test_side_bars_and_full_pictures_keep_size_and_place(fit, area):
     assert saved.horizontal == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize(
+    "text, size, font",
+    [
+        ("Three lines of\ncaption text sit\nhere gently", 3.0, None),
+        ("هذا نص عربي\nفي سطرين", 5.0, "amiri-bold"),
+    ],
+)
+@pytest.mark.parametrize("vertical", [0.05, 0.5, 1.0])
+def test_every_line_stays_inside_a_wide_picture(fit, ink, text, size, font, vertical):
+    saved = fit(caption(text, size, vertical, font))
+    top, bottom, _ = ink(saved)
+    assert saved.appearance.style.size_percent == pytest.approx(size)
+    assert 0.342 <= top and bottom <= 0.342 + 0.316
+    moved = saved.appearance.style.vertical != pytest.approx(0.342 + vertical * 0.316)
+    assert moved or vertical > 0.05  # Near the top these lines start above the picture...
+    assert not moved or vertical != 0.5  # ...and in the middle they fit, so nothing moves.
+    if moved:  # Just enough: within a few pixels of the edge it crossed.
+        edge = top - 0.342 if vertical < 0.5 else 0.342 + 0.316 - bottom
+        assert edge < 5 / 1280
+
+
+def test_a_caption_too_tall_for_the_picture_shrinks_only_as_much_as_needed(fit, ink):
+    read = caption("One\nTwo\nThree", 15.0, 0.9)
+    saved = fit(read)
+    top, bottom, height = ink(saved)
+    assert 0.342 <= top and bottom <= 0.342 + 0.316
+    assert height > 0.94 * 0.316
+    assert saved.appearance.style.size_percent < 15.0
+
+
+def test_a_short_line_of_wide_letters_does_not_wrap_out_of_the_picture(fit, ink):
+    saved = fit(caption("illicit little filling\nWWWWWWW MMMMMMMM", 9.0, 0.05))
+    top, bottom, height = ink(saved)
+    assert 0.342 <= top and bottom <= 0.342 + 0.316
+    assert height < 2.1 * saved.appearance.style.size_percent / 100  # Two lines, not three.
+
+
+def test_outlined_text_keeps_its_outline_inside_the_picture(fit, ink):
+    top, bottom, _ = ink(fit(caption("Two lines\nwith an edge", 4.0, 1.0, outline_percent=0.8)))
+    assert 0.342 <= top and bottom <= 0.342 + 0.316
+
+
 def test_a_manual_style_is_not_touched(fit):
     manual = caption("My own size", 9.0, 0.98, font_origin="manual")
     assert fit(manual).appearance == manual.appearance
