@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 import shutil
 import statistics
@@ -22,6 +23,7 @@ import captions
 import color_analysis as color
 import font_assets as fonts
 import font_match as match
+import frame_preview
 import framing
 import handwriting_ocr as handwriting
 import local_vision
@@ -29,6 +31,8 @@ import reference_engine as engine
 import reference_motion as motion
 import video_render as render
 from references import ReferenceError
+
+logger = logging.getLogger(__name__)
 
 METHOD = "visible-tsv-adaptive-v22"
 MAX_READS = 600
@@ -376,21 +380,33 @@ def track(read, frames, ignored, *, boundaries=None, absence=None, verified_abse
         known[frame] = detected
         return detected
 
-    observations = consolidate([(f, observe(f)) for f in frames])
+    first_pass = []
+    for f in frames:
+        try:
+            first_pass.append((f, observe(f)))
+        except UnreadablePicture:
+            continue
+    observations = consolidate(first_pass)
 
     def refine(left, a, right, b):
         if same(a, b):
             if right - left <= 2:
                 return []
             middle = (left + right) // 2
-            detected = observe(middle)
+            try:
+                detected = observe(middle)
+            except UnreadablePicture:
+                return []
             if same(detected, a):
                 return []
             return refine(left, a, middle, detected) + refine(middle, detected, right, b)
         if right - left <= 1:
             return [(right, b)]
         middle = (left + right) // 2
-        detected = observe(middle)
+        try:
+            detected = observe(middle)
+        except UnreadablePicture:
+            return [(right, b)]  # the change is certain only at the next picture that was read
         if same(detected, a):
             detected = a
         elif same(detected, b):
@@ -822,15 +838,23 @@ def map_crop_detection(detection, box, crop_size, factor, native_size):
     return detection
 
 
-def frame_seek(video, index):
+class UnreadablePicture(Exception):
+    """One reference picture could not be decoded; the others may still be readable."""
+
+
+def frame_seek(video, index, last):
+    """Input seek and filter for the first picture at or after index/30 s, but never after `last`,
+    the start of the video's real last picture: below 30 fps the final steps come after it."""
+    # 1 ms early, so that rounding cannot step over the last picture.
+    at = min(index / 30, max(0.0, last - 0.001))
     try:
         start = float(video.get("start_time", "nan"))
     except (TypeError, ValueError):
         start = math.nan
     if math.isfinite(start) and start >= 0:
         # Absolute input timestamps avoid shifting the video when audio starts earlier.
-        return ["-ss", str(start + index / 30), "-seek_timestamp", "1"], "setpts=PTS-STARTPTS,"
-    return [], f"setpts=PTS-STARTPTS,select='gte(t,{index}/30)',trim=end_frame=1,"
+        return ["-ss", str(start + at), "-seek_timestamp", "1"], "setpts=PTS-STARTPTS,"
+    return [], f"setpts=PTS-STARTPTS,select='gte(t,{at:.6f})',trim=end_frame=1,"
 
 
 def rgb(value):
@@ -1741,8 +1765,59 @@ def validate_handwriting(raw, names, *, allow_partial=False):
         ) from None
 
 
-def discovery_images(source, video, frames, canvas, directory, stop, deadline, max_edge=960):
-    """Four lossless thumbnails per owned batch; no OCR or model inference here."""
+def decode_picture(source, video, index, last, canvas, target, deadline):
+    """The picture at grid frame `index` as RGB, or UnreadablePicture."""
+    from PIL import Image
+
+    target.unlink(missing_ok=True)  # an earlier picture must never stand in for this one
+    seek, timing_filter = frame_seek(video, index, last)
+    try:
+        render.tool(
+            [
+                shutil.which("ffmpeg") or "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-xerror",
+                "-threads",
+                "2",
+                "-protocol_whitelist",
+                "file",
+                *seek,
+                "-i",
+                str(source["path"]),
+                "-vf",
+                timing_filter + render.resize_filter(*canvas, color.inspect_colors(video)),
+                "-frames:v",
+                "1",
+                str(target),
+            ],
+            target.parent,
+            "caption-native-frame",
+            deadline,
+            15,
+            temp_budget=16 * 1024 * 1024,
+        )
+    except engine.RetrievalFailure as error:
+        # FFmpeg decodes ahead and also fails on a bad later picture, after writing this one.
+        if error.code != "render_failed":
+            raise
+    try:
+        with Image.open(target) as image:
+            return image.convert("RGB")
+    except OSError:  # no picture, or not a complete one
+        pass
+    logger.warning("Caption picture %d could not be decoded; skipped", index)
+    raise UnreadablePicture
+
+
+def discovery_images(
+    source, video, frames, canvas, directory, stop, deadline, max_edge=960, last=math.inf
+):
+    """(frame, thumbnail) for each frame, in lossless batches of four; no OCR or model inference.
+
+    `last` is when the last picture starts: later frames get that picture. A frame whose picture
+    cannot be decoded is left out."""
     from PIL import Image
 
     factor = min(1, max_edge / max(canvas)) if max_edge else 1
@@ -1754,62 +1829,79 @@ def discovery_images(source, video, frames, canvas, directory, stop, deadline, m
     for at in range(0, len(frames), 4):
         color.guard(stop, deadline)
         batch = frames[at : at + 4]
+        shown = [min(frame, math.floor(min(last, 3600) * 30 + 0.5)) for frame in batch]
+        wanted = sorted(set(shown))
         seek = []
         base = 0
         if math.isfinite(origin) and origin >= 0:
             # Seek before the requested frame: the last visible image may start earlier at low fps.
-            base = max(0, (batch[0] // 30 - 1) * 30)
+            base = max(0, (shown[0] // 30 - 1) * 30)
             seek = ["-ss", str(origin + base / 30), "-seek_timestamp", "1"]
-        selected = "+".join(f"eq(n,{frame - base})" for frame in batch)
+        selected = "+".join(f"eq(n,{frame - base})" for frame in wanted)
         timeline = (
             f"setpts=PTS-({origin})/TB,fps=30:start_time={base / 30}:round=near,"
             if math.isfinite(origin) and origin >= 0
             else "setpts=PTS-STARTPTS,fps=30:start_time=0:round=near,"
         )
         with temporary(directory / "discovery-batch") as stage:
-            render.tool(
-                [
-                    shutil.which("ffmpeg") or "ffmpeg",
-                    "-v",
-                    "error",
-                    "-nostdin",
-                    "-xerror",
-                    "-threads",
-                    "2",
-                    "-protocol_whitelist",
-                    "file",
-                    "-copyts",
-                    *seek,
-                    "-i",
-                    str(source["path"]),
-                    "-an",
-                    "-vf",
-                    timeline
-                    + f"select='{selected}',"
-                    + render.resize_filter(*size, color.inspect_colors(video)),
-                    "-pix_fmt",
-                    "rgb24",
-                    "-fps_mode",
-                    "vfr",
-                    "-frames:v",
-                    str(len(batch)),
-                    str(stage / "%03d.png"),
-                ],
-                stage,
-                "caption-discovery-batch",
-                deadline,
-                15,
-                temp_budget=16 * 1024 * 1024,
-            )
-            paths = sorted(stage.glob("*.png"))
-            if len(paths) != len(batch):
-                raise ReferenceError(
-                    422, "caption_decode_failed", "Not every caption discovery frame decoded."
+            try:
+                render.tool(
+                    [
+                        shutil.which("ffmpeg") or "ffmpeg",
+                        "-v",
+                        "error",
+                        "-nostdin",
+                        "-xerror",
+                        "-threads",
+                        "2",
+                        "-protocol_whitelist",
+                        "file",
+                        "-copyts",
+                        *seek,
+                        "-i",
+                        str(source["path"]),
+                        "-an",
+                        "-vf",
+                        timeline
+                        + f"select='{selected}',"
+                        + render.resize_filter(*size, color.inspect_colors(video)),
+                        "-pix_fmt",
+                        "rgb24",
+                        "-fps_mode",
+                        "vfr",
+                        "-frames:v",
+                        str(len(wanted)),
+                        str(stage / "%03d.png"),
+                    ],
+                    stage,
+                    "caption-discovery-batch",
+                    deadline,
+                    15,
+                    temp_budget=16 * 1024 * 1024,
                 )
-            for index, path in zip(batch, paths):
+            except engine.RetrievalFailure as error:
+                if error.code != "render_failed":
+                    raise
+                paths = []  # FFmpeg may have filled the bad picture's place with the one before
+            else:
+                paths = sorted(stage.glob("*.png"))
+            if len(paths) == len(wanted):
+                pictures = dict(zip(wanted, paths))
+                for index, frame in zip(batch, shown):
+                    color.guard(stop, deadline)
+                    with Image.open(pictures[frame]) as image:
+                        yield index, image.convert("RGB")
+                continue
+            # One bad picture stops a whole batch: read its frames one by one instead.
+            for index in batch:
                 color.guard(stop, deadline)
-                with Image.open(path) as image:
-                    yield index, image.convert("RGB")
+                try:
+                    picture = decode_picture(
+                        source, video, index, last, size, stage / "single.png", deadline
+                    )
+                except UnreadablePicture:
+                    continue
+                yield index, picture
 
 
 def free_pieces(covered, a, b):
@@ -2088,6 +2180,8 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
     prototypes = []
     conflicting_readings = []
     absent_frames = set()
+    skipped = set()  # pictures that could not be decoded
+    last = frame_preview.picture_times(source["path"], video, directory, deadline)[-1]
     discovery = set(frames)
     candidate_layouts = {}
     suspect_regions = {}
@@ -2132,6 +2226,8 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
 
     def read_frame(index):
         nonlocal handwriting_bytes
+        if index in skipped:
+            raise UnreadablePicture
         previous = cache.get(index)
         if index in cache:
             nearby = [
@@ -2157,37 +2253,16 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         stage = directory / f"read-{index}"
         with temporary(stage):
             native_target = stage / "native.png"
-            seek, timing_filter = frame_seek(video, index)
-            render.tool(
-                [
-                    shutil.which("ffmpeg") or "ffmpeg",
-                    "-v",
-                    "error",
-                    "-nostdin",
-                    "-xerror",
-                    "-threads",
-                    "2",
-                    "-protocol_whitelist",
-                    "file",
-                    *seek,
-                    "-i",
-                    str(source["path"]),
-                    "-vf",
-                    timing_filter + render.resize_filter(*canvas, color.inspect_colors(video)),
-                    "-frames:v",
-                    "1",
-                    str(native_target),
-                ],
-                stage,
-                "caption-native-frame",
-                frame_deadline,
-                15,
-                temp_budget=16 * 1024 * 1024,
-            )
+            try:
+                native = decode_picture(
+                    source, video, index, last, canvas, native_target, frame_deadline
+                )
+            except UnreadablePicture:
+                skipped.add(index)
+                cache.pop(index, None)
+                raise
             from PIL import Image
 
-            with Image.open(native_target) as image:
-                native = image.convert("RGB")
             native_crops = retry_crops(native, [])
             if prototypes:
                 image = native
@@ -2230,7 +2305,6 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     return unique
             ambiguous = False
             uncertain = []
-            seek, timing_filter = frame_seek(video, index)
             for sampling in ("area", "bicubic") if factor > 1 else ("area",):
                 target = stage / f"frame-{sampling}.png"
                 native.resize(
@@ -2604,7 +2678,14 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
     scan_signatures = {}
     try:
         for f, image in discovery_images(
-            source, video, frames, canvas, directory, stop, min(frame_deadline - 20, started + 75)
+            source,
+            video,
+            frames,
+            canvas,
+            directory,
+            stop,
+            min(frame_deadline - 20, started + 75),
+            last=last,
         ):
             crops = retry_crops(image, [])
             lines = handwriting.line_crops(image, crops[0][0], crops[0][1]) if crops else []
@@ -2624,10 +2705,11 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             observed_frames.add(f)
             if not lines:
                 cache[f] = []
+        skipped |= discovery - observed_frames
     except engine.ProbeTimeout:
         pass  # Missing discovery still blocks completion; never infer absence after a timeout.
     discovery_seconds = time.monotonic() - discovery_started
-    discovery_exhausted = observed_frames != discovery
+    discovery_exhausted = observed_frames | skipped != discovery
     frames = sorted(observed_frames)
     # Recognition gets its existing remaining bound, after every affordable observation.
     frame_deadline = min(inference_deadline, started + 150)
@@ -2643,17 +2725,27 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
     for f in recognition:
         try:
             read(f)
+        except UnreadablePicture:
+            continue
         except engine.ProbeTimeout:
             break
+    frames = [f for f in frames if f not in skipped]
     if not frames:
         raise ReferenceError(
-            422, "caption_unreadable", "Caption frames could not be observed. Retry reading."
+            422,
+            "caption_unreadable",
+            "None of the reference video's pictures could be read, so its captions were not read. "
+            "Retry caption reading, or continue without captions."
+            if skipped
+            else "Caption frames could not be observed. Retry reading.",
         )
     if handwriting_rows and script_votes["latin"] > script_votes["arabic"]:
         for frame in handwriting_companions(handwriting_rows, first, total):
             if frame not in cache:
                 try:
                     read(frame)
+                except UnreadablePicture:
+                    continue
                 except engine.ProbeTimeout:
                     break
         frames = sorted(set(frames) | {f for f in cache if first <= f < total})
@@ -2810,7 +2902,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         else:
             unresolved[0] = "Handwriting inference budget unavailable"
     frame_deadline = inference_deadline
-    for f in observed_frames:
+    for f in observed_frames - skipped:
         if f not in cache:
             cache[f] = []
             unresolved[f] = "Detected region has no completed representative reading"
@@ -2826,7 +2918,12 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         cache[index] = recover_lines(index, signatures.get(index, []), prototypes, cache[index])
         # Carry wording only through glyphs verified at this frame, retaining the sample origin.
         remember_lines(index, signatures.get(index, []), cache[index], prototypes)
-    counts = Counter(d.text for f in frames for d in read(f))
+    counts = Counter()
+    for f in frames:
+        try:
+            counts.update(d.text for d in read(f))
+        except UnreadablePicture:
+            continue
 
     # Read nearby frames at their own timestamps; never assign recovered text to an earlier frame.
     nearby = sorted(
@@ -2836,9 +2933,11 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
     for f in nearby:
         try:
             read(f)
+        except UnreadablePicture:
+            continue
         except engine.ProbeTimeout:
             break
-    frames = sorted(set(frames) | {f for f in nearby if f in cache})
+    frames = sorted({f for f in frames + nearby if f in cache})
     for values in cache.values():
         for d in values:
             if counts[d.text] < 2 and not reliable_wording(d):
@@ -2972,7 +3071,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             def decode(wanted):
                 return dict(
                     discovery_images(
-                        source, video, wanted, canvas, directory, stop, vision_deadline, None
+                        source, video, wanted, canvas, directory, stop, vision_deadline, None, last
                     )
                 )
 
@@ -3313,18 +3412,40 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         unresolved[first] = (
             "Only a diagnostic interval was observed; the full track is not certified"
         )
+    # A few lone unread pictures between read ones are skipped and disclosed; more, or a longer
+    # gap, leave the reading incomplete.
+    grid = sorted(discovery)
+    lone = {
+        f
+        for before, f, after in zip([None, *grid], grid, [*grid[1:], None])
+        if f in skipped and not {before, after} & skipped
+    }
+    if len(lone) > max(1, len(grid) // 10):
+        lone = set()
     completion = completion_evidence(
         cache,
         signatures,
         candidate_layouts,
         suspect_regions,
         unresolved,
-        discovery,
+        discovery - lone,
         first,
         total,
         ignored,
         diagnostic=frame_window is not None,
     )
+    if skipped:
+        times = ", ".join(f"{f / 30:.1f} s" for f in sorted(skipped)[:5])
+        notes.insert(
+            0,
+            f"{len(skipped)} reference picture(s) could not be read and were skipped (near "
+            f"{times}{', …' if len(skipped) > 5 else ''}). Captions there may be missing.",
+        )
+        if discovery & skipped - lone:
+            completion["reason"] = (
+                "Part of the reference video could not be read, so captions there are unknown. "
+                "Retry reading or continue without captions."
+            )
     if completion["status"] == "no_captions":
         notes.append("No captions detected in the observed frames; none were invented.")
     elif completion["status"] == "partial":
