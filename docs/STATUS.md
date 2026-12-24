@@ -2,6 +2,16 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Double cuts — 2026-12-24
+
+When one transition is detected as two cuts 1-2 frames apart, slots now start at the one with the
+bigger picture change instead of the later one. The weaker cut stays in the analysis and is named in
+the optional `double_cut_timestamps`. A cut on the last frame that only ReFrame's own detector found
+is dropped. On eight references, 11 slot starts move 1-2 frames earlier (5 in C, 5 in fk90, 1 in fk);
+slot counts, lengths, flashes and blurs are unchanged. No schema or pacing-algorithm bump: existing
+projects get this through Re-analyse. A strong warp just before a cut can still win.
+[Rule, evidence and limits](TRANSITIONS.md#double-cuts).
+
 ## Blur rules beyond fk — 2026-12-22
 
 A blur is now copied only if it stays vertical, a hidden cut may sit in a blur of up to 6 frames

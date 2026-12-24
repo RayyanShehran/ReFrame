@@ -33,7 +33,8 @@ blurs only when the user [re-analyses it](#existing-projects-re-analyse).
 
 The cut candidates from 2 frames before a flash to 2 frames after it become one cut, where the next
 shot starts. The slot before that cut gets `flash: {type, frames, peak}`, which covers its last
-`frames` frames. The usual 1–2-frame merge and beat snapping follow. A snapped flash cut keeps its
+`frames` frames. The [weaker double cuts](#double-cuts) are skipped, then the
+usual 1–2-frame merge and beat snapping follow. A snapped flash cut keeps its
 flash, which is shortened only if snapping made the slot shorter than the flash. Saving in the
 editor keeps a slot's flash by slot ID, so reordering moves the flash with its slot. Slots without
 a flash serialize exactly as before.
@@ -187,8 +188,8 @@ output's width. Previews of part of a slot keep the same frames. Sequences with 
 - The rules were set on fk and three more edits, with blurs to copy in only two of them (fk and A):
   see [beyond fk](#beyond-fk--2026-12-22).
 - A blur with one sideways frame is drawn as an even vertical one.
-- fk has 32 blurs; 31 are copied. The cut at 313/315 is detected twice, its first side keeps 43%
-  sharpness and it is missed.
+- fk has 32 blurs; 31 are copied. The first side of the one at 315 (also detected at 313, a
+  [double](#double-cuts)) keeps 43% sharpness and it is missed.
 - A hidden cut is missed when its shots move fast or look alike, are nearly plain, or are too short
   to compare (4 sharp frames on each side for a 3-frame blur). Of fk's 25 blurred cuts that the
   detectors find by themselves, this pass alone would add 18, all on the exact frame.
@@ -275,4 +276,51 @@ the same labels. Evidence: `evidence/transitions/blur-general/` (`measurements.m
   contrast limit from 0.30 to 0.45, or a hidden-cut limit from 5 frames up.
 - **Still missed in A:** 5 cuts and 7 blurs. Lowering the 0.29 score would add 3 of the cuts.
   300's blur is copied with 1 frame after the cut instead of 4: its second frame is sideways.
-- **Not changed:** the doubles in C and the false cut on A's last frame.
+- **Not changed here:** the doubles in C and the false cut on A's last frame, see below.
+
+## Double cuts
+
+A blurred, faded or warped frame at a cut can make both detectors, or one of them twice, report two
+cuts 1-2 frames apart. Slots used to keep the later one, so a slot could start 1-2 frames late.
+
+- **Rule (`pacing_analysis.double_cuts`):** of cuts 1-2 frames apart, the one with the biggest
+  picture change (mean gray difference from the frame before) is the real one. The others are saved
+  in the optional blueprint list `double_cut_timestamps`, and slots skip them. The candidate list
+  still holds every detected cut.
+- **Three or more in a row:** keep the biggest change, list the cuts within 2 frames of it, repeat
+  on the rest. A listed cut is always next to one that stays, so a group never loses all its cuts.
+- **Ties:** the earlier cut stays.
+- **Start and end:** a cut within 3 frames of either end ranks last, because it cannot become a slot.
+- **Flashes:** cuts at a flash are never listed; the flash rule above handles them.
+- **Last frame:** a cut there is dropped if only ReFrame's own detector found it. A last-frame cut
+  from FFmpeg's detector stays.
+- **Older analyses** have no list and give the same slots as before, until the user
+  [re-analyses](#existing-projects-re-analyse). There is no schema or pacing-algorithm bump.
+
+### Limits
+
+- **A warp or zoom before the cut can beat the cut itself.** The closest case is B at 153/155: 31.2
+  against 36.9, a ratio of 1.18. The next closest pair is at 1.74. A stronger warp would keep the
+  wrong frame, at most 2 frames off.
+- The rule was set and checked on the same eight videos. None has two real cuts 1-2 frames apart;
+  one of them would be lost, as it already was in slots.
+- The single-clip plan and the per-shot camera motion still use every detected cut.
+
+### Evidence — 2026-12-24
+
+In the e2e worktree, `evidence/transitions/double-cuts/` (`measurements.md` first). All eight videos
+were analysed on the branch. Slot counts, total lengths, flashes and blurs are the same as on main.
+
+| Reference | Listed | Slot starts moved | Slots |
+|---|---|---|---|
+| C | 180, 198, 215, 288, 305 | to 179, 197, 214, 286, 304 | 10 |
+| B | 153 | none, 155 stays | 29 |
+| fk | 313, 814 | 814 to 813 | 43 |
+| fk90 | 222, 342, 381, 402, 441 | each 1 earlier | 23 |
+| third | 360 | none | 23 |
+| A | none; the cut on its last frame, 405, is gone | none | 16 |
+| handwritten, printed | none | none | 19, 22 |
+
+C now has 9 of 9 cuts on the exact frame and no doubles.
+
+Tests: `test_double_cuts.py` and `test_reanalysis.py`.

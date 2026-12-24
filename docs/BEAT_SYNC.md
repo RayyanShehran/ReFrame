@@ -63,7 +63,7 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
      - shots of 3 frames or more stay their own slots, because the printed montage's 3–5-frame
        shots are its rhythm;
      - a 1–2-frame piece (a flash or scdet jitter, never a true shot in the references) joins the
-       previous slot;
+       previous slot, after the weaker of two [double cuts](TRANSITIONS.md#double-cuts) is skipped;
      - a detected flash's cuts become one cut with a flash effect first
        ([TRANSITIONS.md](TRANSITIONS.md)).
    - The 60-slot cap still applies.
