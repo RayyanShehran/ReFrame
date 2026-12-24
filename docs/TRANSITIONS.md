@@ -1,14 +1,15 @@
-# Transitions: flashes, blurs and plain black
+# Transitions: flashes, blurs, plain black and cuts under light leaks
 
 Reference edits often cut through a flash: a few frames of flat white, sometimes fading to black,
 between two shots. Until this change both cut detectors cut at the flash's start, its end and
 sometimes in between. The flash then became 2–3 slots of 3–10 frames, each filled with ordinary
 footage. Now a flash is one cut plus a flash effect. A cut can also be hidden in a quick vertical
 motion blur; that blur is copied onto the slots either side of the cut ([below](#blurs)). Plain
-black at the start, at the end or between two shots is copied too ([below](#plain-black)).
+black at the start, at the end or between two shots is copied too ([below](#plain-black)). A cut
+under a light leak is placed where the picture changes ([below](#cuts-under-a-light-leak)).
 
-**Not copied:** title cards and logos on black (they stay ordinary slots filled with footage), light
-leaks, color washes, dissolves and slow fades.
+**Not copied:** title cards and logos on black (they stay ordinary slots filled with footage), the
+light of light leaks, color washes, dissolves and slow fades.
 
 ## Detection (pacing analysis)
 
@@ -405,3 +406,63 @@ Cuts, flashes, blurs and total lengths of the first eight are the same as on mai
   its slow fade is down to 89.0% black by the tenth frame, and the limit is 90%.
 
 Tests: `test_black_parts.py`.
+
+## Cuts under a light leak
+
+A light leak is a burst of light over the picture that brightens its dark parts too. Editors often
+put one over a cut. The detectors then cut where the leak starts, peaks or ends, not where the
+picture changes. The leak itself is **not drawn**; only the cut under it is corrected.
+
+`pacing_analysis.leak_cuts` runs last, on the same gray frames, so it also needs the NumPy extra.
+Flashes, blurs and plain black are already found by then and do not change.
+
+- **Leak:** the darkest tenth of the picture, without black bars, gets at least 75 brighter
+  (`LEAK_LIFT`) than it is within 20 frames on both sides. At most 12 frames in a row (`LEAK_FRAMES`)
+  have half of that lift or more. A longer bright stretch is a scene.
+- **Where to look:** those frames and 2 more on each side (`LEAK_MARGIN`).
+- **The cut:** the frame whose outlines match the frames before it the least, at a correlation under
+  0.4 (`LEAK_CUT`). Outlines survive even light over the picture. Frames washed out completely are
+  passed over.
+- **Detected cuts there:** one within a frame of the cut, or in the washed-out frames just before it,
+  stays as the cut. The others are added to `double_cut_timestamps`, so slots skip them.
+- **When unclear, nothing changes.** Cuts at a flash or a blur, and cuts that are clear by themselves
+  (a match of 0.25 or less, `LEAK_REAL`), always stay. So does everything if no frame matches badly
+  enough, if the leak touches either end of the video, or if a new cut could make a 61st slot. No cut
+  is added within 2 frames of one that stays, or at a flash.
+
+There is no new field and no schema or pacing-algorithm bump. Saved projects change only when the
+user [re-analyses](#existing-projects-re-analyse).
+
+### Limits
+
+- The rule was set on the same eleven videos it was checked on. A blind test is still to come.
+- The new cut can be one frame off. If the light leaves no outlines at all, it is the first frame
+  that shows the new shot again.
+- Kept as unclear, though wrong by eye: cuts at a leak without a cut under it (third 968, n9 245 and
+  448), and cuts just outside the frames searched (xy 345 and 566). xy's 566 now leaves a slot of 4
+  frames before the corrected cut at 570.
+- One hidden cut is still missed: B 537, between two similar pictures. Color frames find it, but they
+  need a second decode of 1-8 s, and third is over the 80 MB limit for one, so gray is used.
+- A strong brightening of one shot counts as a leak too. In fk90 this removes a false cut at 328.
+- Leaks that only tint the picture, or brighten part of it, are not recognized.
+
+### Evidence — 2026-12-24
+
+In the e2e worktree, `evidence/transitions/light-leaks/` (`measurements.md` and `limits.md` first).
+19 leaks were listed by eye before the rule was written; 15 hide a cut. The analysis had 9 of the 15
+within a frame and now has 14.
+
+| Reference | Cuts skipped | Cuts added | Slots |
+|---|---|---|---|
+| n9 (`n9thingsnew` 7720075014703254791) | 112, 161, 315, 364 | 107, 311 | 38 → 36 |
+| xy (`2000sxyzdus` 7721129527417638145) | none | 570 | 44 → 45 |
+| rd (`rddbll` 7722096576167972109) | 357, 363, 366, 571 | 359, 566 | 23 → 21 |
+| third | 356 | none, 362 stays | 22 → 21 |
+| fk90 | 328 | none | 23 → 22 |
+| fk, handwritten, printed, A, B, C | none | none | identical |
+
+Total lengths, flashes, blurs, plain black and music rhythm are the same as on main in all eleven.
+A saved rd project was re-analysed in the app: 17 slots were kept and 4 changed, each with its clip,
+clip position and framing. The render cuts at 359 and 566, and a second run changed nothing.
+
+Tests: `test_leak_cuts.py`.

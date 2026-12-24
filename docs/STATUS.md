@@ -2,6 +2,15 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Cuts under light leaks — 2026-12-24
+
+A light leak over a cut now gives one slot start, where the picture changes, instead of cuts at the
+leak's start, peak or end. The leak's light and color washes are not drawn. Unclear leaks keep their
+cuts. On eleven references, cuts under a leak within a frame go from 9 to 14 of 15; five references
+change slots, and flashes, blurs, black and lengths stay the same. Set and checked on the same
+videos; a blind test is still to come. No schema or pacing-algorithm bump: existing projects get this
+through Re-analyse. [Rule, evidence and limits](TRANSITIONS.md#cuts-under-a-light-leak).
+
 ## Plain black — 2026-12-24
 
 Plain black of 5 frames or more at the start, at the end or between two shots is now drawn as black
