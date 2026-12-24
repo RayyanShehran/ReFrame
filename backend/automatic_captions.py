@@ -1026,8 +1026,7 @@ def fit_review_width(project_id, cues, directory, stop, deadline):
         size = style.size_percent or {"small": 3.5, "medium": 5.0, "large": 7.0}[style.size]
         left, w = 0.0, 1.0
         if style.font_origin == "assisted" and cue.appearance:
-            left, _, w, h = into_picture(cue, style, areas)
-            size *= h  # Reference size is relative to its frame height, now the picture's.
+            left, _, w, _ = into_picture(cue, style, areas)
         anchor = (style.horizontal if style.horizontal is not None else 0.5) - left
         available = {"left": w - anchor, "right": anchor, "center": 2 * min(anchor, w - anchor)}[
             style.alignment
