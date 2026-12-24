@@ -1277,6 +1277,7 @@ def prepare_captions(project_id, mode, stop, deadline, operation):
                     project_id, source, directory, stop, deadline
                 )
                 incomplete = evidence.pop("unreadable_samples", 0)
+                evidence.pop("vision", None)  # what the user should know of it is in the notices
                 observed_window = evidence.pop("observed_window", None)
                 excluded_intervals = evidence.pop("excluded_intervals", [])
                 observations = [

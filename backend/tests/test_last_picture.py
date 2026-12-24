@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -237,3 +238,43 @@ def test_unexpected_failures_say_what_to_do_next():
     assert "not read" in captions and "continue without captions" in captions
     assert "Rendering" in other and "Retry generation" in other
     assert "Details" not in captions + other
+
+
+def caption_step(local, path):
+    """The caption step of Generate with the real reader's own result, not a stand-in for it."""
+    client, directory, _ = local
+    saved, _, _ = prepared(client, directory, path)
+    operation = generation.Operation(
+        operation_id=str(uuid.uuid4()), options=generation.Request(captions="reference")
+    )
+    generation.staging(operation.operation_id).mkdir(parents=True)
+    deadline = time.monotonic() + 120
+    return operation, lambda: generation.prepare_captions(
+        saved["id"], "reference", threading.Event(), deadline, operation
+    )
+
+
+def test_generate_saves_a_complete_caption_reading(local, no_text, monkeypatch):
+    operation, run = caption_step(local, video(local[1] / "ending.mp4", NTSC, 48))
+    kept = {}
+    monkeypatch.setattr(
+        generation.sequence,
+        "read",
+        lambda *_: SimpleNamespace(sequence=SimpleNamespace(revision=1)),
+    )
+    monkeypatch.setattr(
+        generation.captions,
+        "save",
+        lambda *_, visible_binding, **__: kept.update(b=visible_binding),
+    )
+    run()
+    assert kept["b"].completion.status != "partial" and operation.caption_review is None
+
+
+def test_generate_keeps_an_incomplete_reading_for_review(local, no_text):
+    path = spoil(intra(local[1] / "gap.mp4"), set(range(28, 62)))
+    operation, run = caption_step(local, path)
+    with pytest.raises(ReferenceError) as error:
+        run()
+    assert error.value.code == "caption_partial" and "could not be read" in error.value.message
+    assert operation.caption_review.evidence.completion.status == "partial"
