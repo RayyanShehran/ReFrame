@@ -251,8 +251,9 @@ def select(data, measured, reference, stop=None, deadline=None, embeddings=None)
             )
             continue
         associated = slot.reference_start_frame is not None
-        start_ref = slot.reference_start_frame if associated else 0
-        end_ref = slot.reference_end_frame if associated else reference.duration_frames
+        start_ref, end_ref = (
+            slot.visible_reference if associated else (0, reference.duration_frames)
+        )
         target = stats(reference, start_ref, end_ref)[0]
         reference_samples = (
             visual.range_samples(embeddings["reference"], start_ref, end_ref)

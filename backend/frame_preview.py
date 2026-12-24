@@ -432,7 +432,7 @@ def generate_graded(project_id, request):
                 raise
         else:
             ref_time = (
-                (slot.reference_start_frame + slot.reference_end_frame) / 60
+                sum(slot.visible_reference) / 60
                 if slot and slot.reference_start_frame is not None
                 else render.probe(ref_source["path"], directory, deadline, temp_budget=TEMP_BUDGET)[
                     2
