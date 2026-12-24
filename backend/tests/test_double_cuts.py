@@ -5,7 +5,9 @@ import time
 
 import pytest
 
+import beats
 import pacing_analysis as pacing
+import sequence as sequences
 
 np = pytest.importorskip("numpy")  # Optional visual extra; CI installs it (conftest.py).
 
@@ -125,3 +127,61 @@ def test_a_real_cut_onto_a_blurred_frame_is_one_cut(tmp_path):
     )
     assert [round(t * 30) for t in result.candidate_cut_timestamps] == [20, 21]
     assert [round(t * 30) for t in result.double_cut_timestamps] == [21]
+
+
+def slots_of(lengths, mode="original", offset=0.0, rhythm=None, **found):
+    from tests.test_edit_plan import pacing_blueprint
+
+    source = pacing.color.Source(
+        video_id="1", canonical_url="https://www.tiktok.com/@a/video/1", media_sha256="0" * 64
+    )
+    blueprint = pacing_blueprint(source, lengths, rhythm, **found)
+    return sequences.reference_slots(blueprint, mode, offset)[0]
+
+
+def starts(slots):
+    return [slot.output_start_frame for slot in slots]
+
+
+def test_slots_change_at_the_cut_that_stays():
+    for lengths in ((1, 1 / 30, 1), (1, 2 / 30, 1)):
+        first, second = 1, 1 + lengths[1]
+        later = 30 + round(lengths[1] * 30)
+        assert starts(slots_of(lengths)) == [0, later]  # Saved before the list: the later cut.
+        assert starts(slots_of(lengths, double_cut_timestamps=[second])) == [0, 30]
+        assert starts(slots_of(lengths, double_cut_timestamps=[first])) == [0, later]
+        # The length never changes, and no slot is empty.
+        for found in ([], [first], [second]):
+            slots = slots_of(lengths, double_cut_timestamps=found)
+            assert slots[-1].output_end_frame == slots_of(lengths)[-1].output_end_frame
+            assert all(slot.duration_frames >= 3 for slot in slots)
+
+
+def test_slots_keep_both_real_cuts_of_a_chain():
+    # Cuts at 30, 32 and 34; the one between two real cuts is skipped.
+    lengths = (1, 2 / 30, 2 / 30, 1)
+    assert starts(slots_of(lengths)) == [0, 34]
+    assert starts(slots_of(lengths, double_cut_timestamps=[1 + 2 / 30])) == [0, 30, 34]
+
+
+def test_a_blur_covers_its_own_frames_when_the_second_cut_is_skipped():
+    # fk 813/814: one blurred frame before the cut and two after it.
+    blur = pacing.BlurEvent(cut_frame=30, before=1, after=2, strength=6.5)
+    before, after = slots_of((1, 1 / 30, 1), blurs=[blur], double_cut_timestamps=[1 + 1 / 30])
+    assert (before.output_end_frame, before.blur_out.frames) == (30, 1)
+    assert (after.output_start_frame, after.blur_in.frames) == (30, 2)
+
+
+def test_a_flash_still_makes_its_own_cut():
+    flash = pacing.FlashEvent(type="white", start_frame=30, frames=1, peak=230)
+    before, after = slots_of((1, 1 / 30, 1), flashes=[flash])
+    assert starts([before, after]) == [0, 31] and before.flash.frames == 1
+
+
+def test_a_kept_cut_snaps_to_the_beat():
+    rhythm = beats.Rhythm(
+        tempo_bpm=120, strength=0.9, clear=True, beats=[0.5 * k for k in range(1, 9)]
+    )
+    lengths = (1, 1 / 30, 1 - 1 / 30, 1)
+    slots = slots_of(lengths, "reference", 1 / 30, rhythm, double_cut_timestamps=[1 + 1 / 30])
+    assert starts(slots) == [0, 29, 59]

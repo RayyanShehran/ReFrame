@@ -162,6 +162,57 @@ def test_a_merged_slot_follows_the_slot_that_clearly_maps(local, monkeypatch):
     assert set(saved.decisions) == {"whole", str(first.id), str(second.id)}
 
 
+def test_a_moved_double_cut_keeps_clips_and_framing(local, monkeypatch):
+    # Cuts at 30 and 31 are one transition; the old slots change at 31, one frame late.
+    lengths, double = (1, 1 / 30, 1, 1), [1 + 1 / 30]
+    client, pid, slots = project(local, lengths)
+    assert [s["output_start_frame"] for s in slots] == [0, 31, 61]
+    slots = [s | {"source_start_frame": 10} for s in slots]
+    slots[0]["duration_frames"] = 40  # The user's own length.
+    slots = save(client, pid, slots)["slots"]
+    seed_slot_colors(pid, [s["id"] for s in slots], clip_library.read(pid).clips[0].id)
+    choices = {s["id"]: framing.SlotChoices(horizontal=0.1 * n) for n, s in enumerate(slots, 1)}
+    framing.save(pid, framing.SaveRequest(expected_revision=0, slots=choices))
+    cues = [{"start": 0.5, "end": 1, "text": "Keep my text"}]
+    body = {"expected_revision": 0, "mode": "sequence", "enabled": True, "cues": cues}
+    body["expected_sequence_revision"] = sequences.read(pid).sequence.revision
+    assert client.post(f"/api/projects/{pid}/captions", json=body).status_code == 200
+
+    # The same cuts without the list keep every slot as it is.
+    measures(monkeypatch, pid, lengths)
+    assert rerun(client, pid)["summary"]["notes"] == []
+    assert sequences.read(pid).sequence.model_dump(mode="json")["slots"] == slots
+
+    measures(monkeypatch, pid, lengths, double_cut_timestamps=double)
+    summary = rerun(client, pid)["summary"]
+    assert (summary["kept_slots"], summary["changed_slots"]) == (1, 2)
+    assert summary["needs_footage"] == []
+    assert [note.split(" in slot")[0].split(";")[0] for note in summary["notes"]] == [
+        "Your own length was reset",
+        "The slot's own color match was reset",
+        "Check your captions against the new slots, then save them again.",
+    ]
+    result = sequences.read(pid)
+    assert result.status == "ready"
+    after = result.sequence.slots
+    assert [(s.reference_start_frame, s.reference_end_frame) for s in after] == [
+        (0, 30),
+        (30, 61),
+        (61, 90),
+    ]
+    assert [str(s.clip_id) for s in after] == [s["clip_id"] for s in slots]
+    # Each reference frame still shows the same source frame.
+    assert [s.source_start_frame for s in after] == [10, 9, 10]
+    assert str(after[2].id) == slots[2]["id"]
+    framed = framing.read(pid).settings.slots
+    assert [framed[s.id] for s in after] == list(choices.values())
+    keys, _, settings = slot_colors(pid)
+    assert [k for k in keys if k.startswith("slot:")] == [f"slot:{after[2].id}"]
+    track = captions.read(pid)
+    assert track.status == "stale" and track.track.cues[0].text == "Keep my text"
+    assert not rerun(client, pid)["summary"]["changed"]  # A second run finds nothing new.
+
+
 def test_reanalysed_slots_equal_a_fresh_projects(local, monkeypatch):
     client, pid, _ = project(local, OLD)
     measures(
