@@ -102,12 +102,15 @@ def test_create_list_validate_snapshot_and_restart(local, monkeypatch):
 
 
 def test_project_limit(local):
-    client, _, _ = local
+    client, _, calls = local
     for index in range(10):
         create(client, str(index))
     response = client.post("/api/projects", json={"name": "Eleven", "reference_url": URL})
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "project_limit"
+    # Refused before the link is looked up on TikTok, and nothing is deleted to make room.
+    assert len(calls) == 10
+    assert len(client.get("/api/projects").json()) == 10
 
 
 def test_rejection_and_temporary_endpoint(local):

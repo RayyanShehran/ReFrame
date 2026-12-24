@@ -185,10 +185,12 @@ def validate(project_id, match, stop=None, deadline=None, *, cache=None):
                 tuple(frame / 30 for frame in slot.visible_reference),
             }
         ):
+            number = saved.sequence.slots.index(slot) + 1 if slot else None
             raise ReferenceError(
                 409,
                 "match_stale",
-                "Assigned source/reference range changed. Match this slot again.",
+                (f"Slot {number}’s footage or reference range changed. " if number else "")
+                + "Match this slot again.",
             )
     return path, clip
 
@@ -534,6 +536,10 @@ def save(project_id, request):
             422, "invalid_controls", "Only prepared clips/slots can have color overrides."
         )
     for id in request.shot_slots if request.mode == "transfer" else []:
+        # A slot whose range changed stays selected, so other edits can be saved; rendering
+        # still refuses its old match until it is matched again.
+        if id in current.settings.shot_slots:
+            continue
         if f"slot:{id}" not in keys or not keys[f"slot:{id}"].valid:
             raise ReferenceError(
                 409, "match_stale", "Prepare a valid assigned-shot match before selecting it."

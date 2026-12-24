@@ -86,7 +86,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const blockers: { section: Section; message: string }[] = [];
   const block = (condition: unknown, section: Section, message: string) => { if (condition) blockers.push({ section, message }); };
   block(!recipeReady || revision === null, "style", "Save a valid color mode and required matches before rendering.");
-  block(sequence && grading && !grading.sequenceReady, "style", "Match every assigned clip or reference shot before rendering the sequence.");
+  block(sequence && grading && !grading.sequenceReady, "style", grading?.rematch ? `Match the color of slot ${grading.rematch.slots.join(", ")} again before rendering.` : "Match every assigned clip or reference shot before rendering the sequence.");
   block(dirty, "style", "Save your unsaved color changes before rendering.");
   block(busy, "style", "Wait for the color operation to finish.");
   block(cuts && !planState?.ready, "cuts", "Generate or regenerate a valid saved cut plan before rendering cuts.");
@@ -103,6 +103,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   block(captionState.busy, "captions", "Wait for the caption operation to finish.");
   block(!captionMatches, "captions", "Explicitly rebind and save captions for this render mode in the Captions panel.");
   block(!framingState.ready, "framing", "Load valid saved framing before rendering.");
+  block(sequence && framingState.refresh, "framing", `Update the framing of slot ${framingState.refresh?.slots.join(", ")} before rendering.`);
   block(framingState.dirty, "framing", "Save your unsaved framing changes before rendering.");
   block(framingState.busy, "framing", "Wait for the framing operation to finish.");
   block(motionBusy, "export", "Wait for the camera motion setting to save.");

@@ -8,6 +8,7 @@ import { parseClipDetails, type ClipDetails } from "./clip-upload";
 import { ReferenceSelection } from "./reference-selection";
 import { GuidedWorkspace, WorkspaceSection, useWorkspaceReport } from "./guided-workspace";
 import { ProjectColors } from "./project-colors";
+import { DeleteProject } from "./delete-project";
 import { Details } from "./ui";
 
 type Project = {
@@ -61,7 +62,7 @@ function ProposalDraftStatus({ dirty, issues }: { dirty: boolean; issues: number
   return null;
 }
 
-export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0 }: { onProjectChange?: (id: string | null) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
+export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0 }: { onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [current, setCurrent] = useState<Project | null>(null);
@@ -110,6 +111,14 @@ export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTa
     return () => { live = false; controller.abort(); };
   }, [projectId, revision]);
 
+  // Projects deleted outside this editor while it was closed leave its menu when it opens again.
+  useEffect(() => {
+    if (!headerMenuTarget) return;
+    const controller = new AbortController();
+    void request("", controller.signal).then(data => { if (!controller.signal.aborted && Array.isArray(data)) setProjects(data.map(project)); }).catch(() => {});
+    return () => controller.abort();
+  }, [headerMenuTarget]);
+
   function open(id: string | null) {
     if (onProjectChange) { onProjectChange(id); return; }
     generation.current++; mutation.current?.abort(); mutation.current = null;
@@ -155,16 +164,12 @@ export function Workspace({ onProjectChange, onCaptionReviewTarget, headerMenuTa
       <ul className="project-list">{projects.map((saved) => <li key={saved.id}>
         <span>{saved.name}{saved.status === "deleting" ? " — deletion incomplete" : ""}</span>
         <button onClick={() => open(saved.id)}>Open {saved.name}</button>
-        <button onClick={() => setDeleting(saved)}>Delete {saved.name}</button>
+        <button disabled={busy} onClick={() => { setError(""); setDeleting(saved); }}>Delete {saved.name}</button>
+        {deleting?.id === saved.id && <DeleteProject project={saved} busy={busy} error={error} onCancel={() => setDeleting(null)}
+          onConfirm={() => void mutate(`/${saved.id}`, { method: "DELETE" }, () => { setDeleting(null); if (onDeleted) onDeleted(saved.id); else if (projectId === saved.id) open(null); })} />}
       </li>)}</ul>
       {loading && <p role="status">Loading projects…</p>}
-      {error && <p role="alert" className="error">{error}</p>}
-      {deleting && <div role="dialog" aria-modal="false" aria-labelledby="delete-title" className="reference-card">
-        <h3 id="delete-title">Delete “{deleting.name}”?</h3>
-        <p>This removes the saved project, reference media and uploaded clip from this computer.</p>
-        <div className="reference-actions"><button disabled={busy} onClick={() => void mutate(`/${deleting.id}`, { method: "DELETE" }, () => { if (projectId === deleting.id) open(null); setDeleting(null); })}>Confirm delete</button>
-          <button disabled={busy} onClick={() => setDeleting(null)}>Cancel deletion</button></div>
-      </div>}
+      {error && !deleting && <p role="alert" className="error">{error}</p>}
     </section></details>;
 
   return <>
