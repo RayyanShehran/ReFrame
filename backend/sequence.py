@@ -82,12 +82,23 @@ class Slot(Assignment):
     # Reference blurs over the slot's first frames, after its cut, and last ones, before the next.
     blur_in: pacing_analysis.Blur | None = None
     blur_out: pacing_analysis.Blur | None = None
+    # Plain black over the slot's first or last frames; its footage plays on unseen underneath.
+    black_in: int | None = Field(default=None, ge=1, le=3600, strict=True)
+    black_out: int | None = Field(default=None, ge=1, le=3600, strict=True)
+
+    @property
+    def visible_reference(self):
+        """(start, end) of the reference range without its black: what footage is matched to."""
+        return (
+            self.reference_start_frame + (self.black_in or 0),
+            self.reference_end_frame - (self.black_out or 0),
+        )
 
     @model_serializer(mode="wrap")
     def unset_effects(self, handler):
         """Leave out unset effects, so slots without them serialize as before."""
         data = handler(self)
-        for name in ("flash", "blur_in", "blur_out"):
+        for name in ("flash", "blur_in", "blur_out", "black_in", "black_out"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -106,6 +117,8 @@ class Slot(Assignment):
         blurred = sum(blur.frames for blur in (self.blur_in, self.blur_out) if blur)
         if blurred > self.duration_frames:
             raise ValueError("Blurs must fit in their slot.")
+        if (self.black_in or 0) + (self.black_out or 0) >= self.duration_frames:
+            raise ValueError("A slot cannot be all black.")
         return self
 
 
@@ -363,7 +376,7 @@ def reference_slots(blueprint, mode, offset):
         near = pacing_analysis.SAME_CUT_FRAMES
         cuts = [c for c in cuts if not event.start_frame - near <= c <= end + near] + [end]
         flashes[end] = pacing_analysis.Flash(**event.model_dump(include={"type", "frames", "peak"}))
-    cuts = sorted(set(cuts))
+    cuts, black_in, black_out = black_cuts(blueprint.blacks, sorted(set(cuts)), flashes, total)
     # A 1-2 frame piece is a flash or detector jitter, not a shot: it joins the previous slot.
     # Montage shots of 3+ frames are the reference's rhythm and stay.
     cuts = [c for c, after in zip(cuts, [*cuts[1:], total]) if after - c >= beats.MIN_SLOT_FRAMES]
@@ -384,6 +397,8 @@ def reference_slots(blueprint, mode, offset):
         snapped, moved = beats.snap(cuts, rhythm.beats, heard, total)
         flashes = {new: flashes[old] for old, new in zip(cuts, snapped) if old in flashes}
         blurs = {new: blurs[old] for old, new in zip(cuts, snapped) if old in blurs}
+        moves = dict(zip(cuts, snapped))
+        black_out = {moves.get(end, end): count for end, count in black_out.items()}
         cuts = snapped
     edges = [0, *cuts, total]
     slots = [
@@ -400,11 +415,48 @@ def reference_slots(blueprint, mode, offset):
             **fitted_blurs(
                 blur(blurs.get(start), "after"), blur(blurs.get(end), "before"), end - start
             ),
+            **fitted_blacks(0 if start else black_in, black_out.get(end), end - start),
         )
         for start, end in zip(edges, edges[1:])
     ]
     synced = Music(mode=mode, offset_seconds=offset, clear_beats=clear, moved_cuts=moved)
     return slots, synced, total
+
+
+def black_cuts(events, cuts, flashes, total):
+    """(slot cuts, black frames the first slot starts with, {slot end: black frames before it}).
+
+    Black ends the slot before it, so its cuts become one, where the next shot starts; black at
+    the start stays on the first slot. The cut is added when fading hid it from the detectors.
+    """
+    near, opening, closing = pacing_analysis.SAME_CUT_FRAMES, 0, {}
+    ranges = []
+    for event in events:
+        start, end = event.start_frame, min(event.start_frame + event.frames, total)
+        if ranges and start - ranges[-1][1] <= near:
+            start = ranges.pop()[0]
+        # A 1-2 frame piece at either end is not a shot.
+        start = start if start > near else 0
+        ranges.append((start, end if total - end > near else total))
+    for start, end in ranges:
+        if start >= end or (not start and end == total):
+            continue  # Past the last whole frame, or a black video.
+        inside = [cut for cut in cuts if start - near <= cut <= end + near]
+        # A flash right after the black ends the same slot, over the black.
+        after = [
+            cut for cut in inside if cut in flashes and cut - flashes[cut].frames >= end - near
+        ]
+        cut = after[-1] if after else end
+        if start and end < total and not inside and len(cuts) >= 59:
+            continue  # The cut would make a 61st slot.
+        cuts = [cut for cut in cuts if cut not in inside]
+        if not start:
+            opening = end
+            continue
+        if end < total:
+            cuts = sorted([*cuts, cut])
+        closing[cut] = cut - start
+    return cuts, opening, closing
 
 
 def generate(project_id, request):
@@ -453,6 +505,14 @@ def fitted_blurs(blur_in, blur_out, duration):
     blur_in = fitted(blur_in, duration)
     left = duration - (blur_in.frames if blur_in else 0)
     return {"blur_in": blur_in, "blur_out": fitted(blur_out, left)}
+
+
+def fitted_blacks(black_in, black_out, duration):
+    """A slot's black, shortened so that a slot of `duration` frames still shows its footage."""
+    left = max(0, duration - beats.MIN_SLOT_FRAMES)
+    black_in = min(black_in or 0, left)
+    black_out = min(black_out or 0, left - black_in)
+    return {"black_in": black_in or None, "black_out": black_out or None}
 
 
 def deal(project_id, lengths):
@@ -581,6 +641,7 @@ def save(project_id, request):
                 flash=fitted(old.flash, assignment.duration_frames) if old else None,
                 **(
                     fitted_blurs(old.blur_in, old.blur_out, assignment.duration_frames)
+                    | fitted_blacks(old.black_in, old.black_out, assignment.duration_frames)
                     if old
                     else {}
                 ),
