@@ -168,13 +168,22 @@ def is_song(project_id: str) -> bool:
         return row_project(connection, project_id)["kind"] == "song"
 
 
+def check_limit(connection):
+    if connection.execute("SELECT count(*) FROM projects").fetchone()[0] >= 10:
+        raise ReferenceError(
+            409, "project_limit", "You can save up to 10 projects. Delete one first."
+        )
+
+
+def check_room():
+    with database() as connection:
+        check_limit(connection)
+
+
 def insert_project(name: str, reference: ReferenceDetails | None) -> ProjectDetails:
     project_id, timestamp = str(uuid.uuid4()), now()
     with database() as connection:
-        if connection.execute("SELECT count(*) FROM projects").fetchone()[0] >= 10:
-            raise ReferenceError(
-                409, "project_limit", "You can save up to 10 projects. Delete one first."
-            )
+        check_limit(connection)
         connection.execute(
             "INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, 'active', ?)",
             (
@@ -520,6 +529,7 @@ async def storage_call(function, *args):
 
 
 async def create_project(request: ProjectRequest):
+    await storage_call(check_room)  # before the link is looked up on TikTok
     reference = await inspect_reference(request.reference_url) if request.reference_url else None
     async with operation_lock:
         return await storage_call(insert_project, request.name, reference)
