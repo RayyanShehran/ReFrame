@@ -344,7 +344,7 @@ def caption_frame(project_id, request):
                 spec, video, None, 0, resize, grade_filter=render.grading_filter(spec, directory)
             )
         else:
-            if index / 30 >= duration:
+            if index >= edit_plan.frames(duration):  # after the last picture of the output
                 raise ReferenceError(
                     422, "invalid_cue", "Cue has no frame inside the current video."
                 )

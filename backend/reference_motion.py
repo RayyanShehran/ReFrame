@@ -356,6 +356,12 @@ def fit(rows, contaminated=False):
     )
 
 
+def steps(request, fps, duration):
+    """Pictures of the interval on an fps grid, without steps after the video's last picture."""
+    end = min(math.ceil(request.end * fps - 1e-7), math.floor(duration * fps + 0.5))
+    return end - math.ceil(request.start * fps - 1e-7)
+
+
 def analyze(project_id, request, *, stage=None):
     with nullcontext(stage) if stage else preview.operation() as (directory, deadline):
         previous = record(project_id)
@@ -412,7 +418,7 @@ def analyze(project_id, request, *, stage=None):
             deadline,
         )
         size = target.stat().st_size
-        count = math.ceil(request.end * FPS - 1e-7) - math.ceil(request.start * FPS - 1e-7)
+        count = steps(request, FPS, duration)
         if not 4 <= count <= MAX_FRAMES or size != w * h * count:
             raise ReferenceError(
                 422,
@@ -628,7 +634,7 @@ def reference_video(project_id, request, directory, deadline):
     factor = min(1, EDGE / max(canvas))
     size = tuple(max(2, math.floor(n * factor / 2) * 2) for n in canvas)
     first = math.ceil(request.start * 30 - 1e-7)
-    count = math.ceil(request.end * 30 - 1e-7) - first
+    count = steps(request, 30, duration)
     graph = (
         f"setpts=PTS-STARTPTS,{render.resize_filter(*scale, color.inspect_colors(v))},"
         f"scale={size[0]}:{size[1]}:flags=area,fps=30,"
