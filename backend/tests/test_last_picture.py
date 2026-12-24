@@ -38,12 +38,12 @@ ENDINGS = [
 ]
 
 
-def video(path, rate, pictures, *extra):
-    """A real clip whose picture changes every frame."""
+def video(path, rate, pictures, *extra, picture="testsrc2=s=128x72"):
+    """A real clip; by default its picture changes every frame."""
     subprocess.run(
         [
             *(shutil.which("ffmpeg"), "-v", "error", "-y", "-f", "lavfi"),
-            *("-i", f"testsrc2=s=128x72:r={rate}", "-frames:v", str(pictures)),
+            *("-i", f"{picture}:r={rate}", "-frames:v", str(pictures)),
             *("-c:v", "libx264", "-pix_fmt", "yuv420p", *extra, str(path)),
         ],
         check=True,
@@ -255,7 +255,9 @@ def caption_step(local, path):
 
 
 def test_generate_saves_a_complete_caption_reading(local, no_text, monkeypatch):
-    operation, run = caption_step(local, video(local[1] / "ending.mp4", NTSC, 48))
+    operation, run = caption_step(
+        local, video(local[1] / "ending.mp4", NTSC, 48, picture="color=c=0x204020:s=128x72")
+    )
     kept = {}
     monkeypatch.setattr(
         generation.sequence,
@@ -268,7 +270,7 @@ def test_generate_saves_a_complete_caption_reading(local, no_text, monkeypatch):
         lambda *_, visible_binding, **__: kept.update(b=visible_binding),
     )
     run()
-    assert kept["b"].completion.status != "partial" and operation.caption_review is None
+    assert kept["b"].completion.status == "no_captions" and operation.caption_review is None
 
 
 def test_generate_keeps_an_incomplete_reading_for_review(local, no_text):
