@@ -86,7 +86,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const blockers: { section: Section; message: string }[] = [];
   const block = (condition: unknown, section: Section, message: string) => { if (condition) blockers.push({ section, message }); };
   block(!recipeReady || revision === null, "style", "Save a valid color mode and required matches before rendering.");
-  block(sequence && grading && !grading.sequenceReady, "style", "Match every assigned clip or reference shot before rendering the sequence.");
+  block(sequence && grading && !grading.sequenceReady, "style", grading?.rematch ? `Match the color of slot ${grading.rematch.slots.join(", ")} again before rendering.` : "Match every assigned clip or reference shot before rendering the sequence.");
   block(dirty, "style", "Save your unsaved color changes before rendering.");
   block(busy, "style", "Wait for the color operation to finish.");
   block(cuts && !planState?.ready, "cuts", "Generate or regenerate a valid saved cut plan before rendering cuts.");
