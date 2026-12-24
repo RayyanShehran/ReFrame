@@ -156,6 +156,8 @@ class Blueprint(color.Schema):
     flashes: list[FlashEvent] = Field(default_factory=list, max_length=100)
     # Vertical motion blurs across cuts, likewise.
     blurs: list[BlurEvent] = Field(default_factory=list, max_length=1000)
+    # Candidate cuts that slots skip: the same transition as a stronger cut 1-2 frames away.
+    double_cut_timestamps: list[PositiveSeconds] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def consistent(self):
@@ -164,6 +166,8 @@ class Blueprint(color.Schema):
             raise ValueError("Invalid cut boundaries")
         if not set(self.scdet_cut_timestamps) <= set(cuts):
             raise ValueError("Candidate cuts must include every scdet cut")
+        if not set(self.double_cut_timestamps) <= set(cuts):
+            raise ValueError("Double cuts must be candidate cuts")
         boundaries = [0, *cuts, self.duration_seconds]
         lengths = [end - start for start, end in zip(boundaries, boundaries[1:])]
         if self.estimated_cut_count != len(cuts) or self.shot_count != len(lengths):
@@ -477,6 +481,30 @@ def centred_cuts(np, frames, detected, cut_frames, flash_events=(), deadline=mat
     return centred
 
 
+def double_cuts(np, frames, cut_times, duration, flash_events=()):
+    """The cut times that find a transition a second time, SAME_CUT_FRAMES or less from its cut.
+
+    The cut where the picture changes most stays, of equals the first, and those next to it go;
+    then the same among the rest. So one only goes next to one that stays, and of a chain of close
+    cuts, two far enough apart both stay. Cuts at a flash are left to the flash.
+    """
+    frame = {t: math.floor(t * 30 + 0.5) for t in cut_times}  # As the slots round them.
+    last = math.floor(duration * 30 + 1e-6) - beats.MIN_SLOT_FRAMES
+
+    def strength(t):
+        i = frame[t]
+        change = float(np.abs(frames[i] - frames[i - 1]).mean()) if 0 < i < len(frames) else 0.0
+        # A cut too close to either end makes no slot, so it must not replace one that does.
+        return beats.MIN_SLOT_FRAMES <= i <= last, change, -t
+
+    kept, doubles = [], []
+    away = [t for t in cut_times if not at_flash(frame[t], flash_events)]
+    for t in sorted(away, key=strength, reverse=True):
+        near = any(abs(frame[t] - frame[k]) <= SAME_CUT_FRAMES for k in kept)
+        (doubles if near else kept).append(t)
+    return sorted(doubles)
+
+
 def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
     """Vertical motion blurs across cuts, from the cut detector's gray frames (float32).
 
@@ -571,13 +599,13 @@ def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, se
 
 
 def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
-    """(detected cut frames, detector name, rhythm, flashes, blurs) with the optional NumPy
-    extra."""
+    """(detected cut frames, detector name, rhythm, flashes, blurs, double cut times) with the
+    optional NumPy extra."""
     import camera_motion  # Imports reference_jobs, which routes analyses to this module.
 
     np = camera_motion.numpy()
     if np is None:
-        return [], "unavailable", None, [], []
+        return [], "unavailable", None, [], [], []
     # The camera-motion detector finds the dark and similar-looking cuts scdet misses.
     started = time.monotonic()
     frames = camera_motion.decode(path, directory, deadline)
@@ -591,7 +619,15 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
         detected = sorted([*detected, *hidden])
         cuts = sorted([*cuts, *hidden])
     detected = centred_cuts(np, frames, detected, cuts, flash_events, deadline)
-    cuts = [round(t * 30) for t in merged_cuts(scdet_cuts, detected, duration)]
+    # On the last frame there is nothing to compare a cut with: only scdet's stay there.
+    detected = [
+        cut
+        for cut in detected
+        if cut < len(frames) - 1 or any(abs(t * 30 - cut) <= SAME_CUT_FRAMES for t in scdet_cuts)
+    ]
+    cut_times = merged_cuts(scdet_cuts, detected, duration)
+    doubles = double_cuts(np, frames, cut_times, duration, flash_events)
+    cuts = [round(t * 30) for t in cut_times if t not in doubles]
     blur_events = blurs(np, frames, cuts, flash_events, deadline)
     del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)
@@ -599,7 +635,7 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
     samples = reference_audio(np, path, directory, deadline)
     rhythm = beats.analyze(np, samples) if samples is not None and len(samples) else None
     timings.rhythm_seconds = round(time.monotonic() - started, 3)
-    return detected, "camera-motion-cuts-v2", rhythm, flash_events, blur_events
+    return detected, "camera-motion-cuts-v2", rhythm, flash_events, blur_events, doubles
 
 
 def pipeline(current_source, directory, stop, deadline):
@@ -664,7 +700,7 @@ def pipeline(current_source, directory, stop, deadline):
         scdet_cuts, count = parse_detector(result.stdout, duration, stop, deadline)
         timings = Timings(scdet_seconds=round(time.monotonic() - began, 3))
         color.guard(stop, deadline)
-        detected, detector, rhythm, flash_events, blur_events = detect_more(
+        detected, detector, rhythm, flash_events, blur_events, doubles = detect_more(
             path, directory, deadline, timings, scdet_cuts, duration
         )
         cuts = merged_cuts(scdet_cuts, detected, duration)
@@ -716,6 +752,7 @@ def pipeline(current_source, directory, stop, deadline):
             timings=timings,
             flashes=flash_events,
             blurs=blur_events,
+            double_cut_timestamps=doubles,
         )
     except TimeoutError:
         raise engine.RetrievalFailure(

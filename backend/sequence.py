@@ -341,8 +341,15 @@ def music(project_id):
 
 def reference_slots(blueprint, mode, offset):
     """(unassigned slots, Music, output frames) of a pacing blueprint for the output's audio."""
+    # Skipping a cut that found its transition a second time joins the shots around it.
+    lengths = []
+    for shot in blueprint.shots:
+        if shot.start_seconds in blueprint.double_cut_timestamps:
+            lengths[-1] += shot.duration_seconds
+        else:
+            lengths.append(shot.duration_seconds)
     segments, _, _, total = edit_plan.ranges(
-        [s.duration_seconds for s in blueprint.shots],
+        lengths,
         blueprint.duration_seconds,
         blueprint.duration_seconds,
     )

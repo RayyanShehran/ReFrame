@@ -483,6 +483,16 @@
       "maxItems": 1000,
       "title": "Blurs",
       "type": "array"
+    },
+    "double_cut_timestamps": {
+      "items": {
+        "exclusiveMinimum": 0,
+        "maximum": 120,
+        "type": "number"
+      },
+      "maxItems": 1000,
+      "title": "Double Cut Timestamps",
+      "type": "array"
     }
   },
   "required": [
