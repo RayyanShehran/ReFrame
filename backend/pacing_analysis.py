@@ -63,6 +63,15 @@ BLACK_PLAIN = 0.999  # Share of black pixels.
 BLACK_FRAMES = FLASH_HOLD + 1  # Shorter black between bright shots is a flash.
 # Text or a logo on black: the picture stays this black for this long next to the plain part.
 BLACK_CARD, BLACK_CARD_FRAMES = 0.9, 10
+# Light leaks over a cut (docs/TRANSITIONS.md): the dark parts of the picture light up and return.
+LEAK_LIFT = 75  # Luma the darkest tenth gains. Leaks over a cut 96+; coloured lights, flares 34-.
+LEAK_FLOOR = 25  # Less than this is not part of the leak.
+LEAK_SPAN = 20  # Frames on either side that the dark parts are compared with.
+LEAK_FRAMES = 12  # Most frames with half the lift. Leaks 1-7; bright collage scenes 17+.
+LEAK_MARGIN = 2  # Frames next to those in which the cut may be.
+LEAK_PLAIN = 3  # Luma std under which a frame has no outlines.
+LEAK_CUT = 0.4  # Outlines match less than this across a cut: 0.24- there, 0.59+ without one.
+LEAK_REAL = 0.25  # A detected cut that matches no better than this is a cut of its own.
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -169,7 +178,8 @@ class Blueprint(color.Schema):
     flashes: list[FlashEvent] = Field(default_factory=list, max_length=100)
     # Vertical motion blurs across cuts, likewise.
     blurs: list[BlurEvent] = Field(default_factory=list, max_length=1000)
-    # Candidate cuts that slots skip: the same transition as a stronger cut 1-2 frames away.
+    # Candidate cuts that slots skip: the same transition as a stronger cut 1-2 frames away, or as
+    # the cut that a light leak hides.
     double_cut_timestamps: list[PositiveSeconds] = Field(default_factory=list, max_length=1000)
     # Plain black without a title or logo, likewise.
     blacks: list[BlackEvent] = Field(default_factory=list, max_length=1000)
@@ -575,6 +585,110 @@ def blurs(np, frames, cut_frames, flash_events=(), deadline=math.inf):
     return found
 
 
+def leak_outlines(np, frame):
+    """Local contrast in blocks of 4 pixels: light over the picture weakens it evenly."""
+
+    def average(a):
+        for axis in (0, 1):
+            padded = np.pad(a, [(4, 4) if i == axis else (0, 0) for i in (0, 1)], "edge")
+            a = np.lib.stride_tricks.sliding_window_view(padded, 9, axis).mean(axis=-1)
+        return a
+
+    h, w = (size // 4 for size in frame.shape)
+    small = frame[: 4 * h, : 4 * w].reshape(h, 4, w, 4).mean(axis=(1, 3))
+    detail = small - average(small)
+    outlines = detail / (np.sqrt(average(detail**2)) + 1)
+    return outlines - outlines.mean()
+
+
+def leak_match(np, a, b):
+    """The correlation of two outlines at their best shift of up to 5 blocks."""
+    shifts = np.fft.irfft2(np.fft.rfft2(a) * np.conj(np.fft.rfft2(b)), a.shape)
+    near = np.arange(-5, 6)
+    best = shifts.take(near, 0, mode="wrap").take(near, 1, mode="wrap").max()
+    return float(best) / (math.sqrt(float((a * a).sum() * (b * b).sum())) + 1e-6)
+
+
+def leak_cuts(np, frames, cut_frames, keep=(), flash_events=(), deadline=math.inf):
+    """(new cuts, cuts to skip): one cut per light leak that hides one, where the outlines change.
+
+    The detectors cut such a leak at its start, peak or end instead. Whatever is unclear stays as
+    it was: a leak without a clear change of picture, a long one, one at a flash or at either end
+    of the video, a detected cut that is clear by itself, and the cuts in `keep`.
+    """
+    lit = frames.max(axis=0) > 30  # Without black bars, which match in every frame.
+    rows, columns = (np.flatnonzero(lit.mean(axis=axis) > 0.05) for axis in (1, 0))
+    if min(len(rows), len(columns)) < 24:
+        return [], []
+    # A bar's edge is a blend of two pixels, so two more go.
+    frames = frames[:, rows[0] + 2 : rows[-1] - 1, columns[0] + 2 : columns[-1] - 1]
+    count = len(frames)
+
+    def slide(values, pick):
+        padded = np.pad(values, LEAK_SPAN, "edge")
+        windows = np.lib.stride_tricks.sliding_window_view(padded, 2 * LEAK_SPAN + 1)
+        return pick(windows, axis=1)
+
+    dark = np.array([np.percentile(frame, 10) for frame in frames])
+    lift = dark - slide(slide(dark, np.min), np.max)
+
+    @lru_cache(maxsize=64)
+    def outlines(i):
+        """None for a frame too plain to have any."""
+        return leak_outlines(np, frames[i]) if frames[i].std() >= LEAK_PLAIN else None
+
+    def link(i):
+        """How well the picture carries on into frame i: the best match of the two frames before
+        it with it and the next, passing over plain frames."""
+        before = [j for j in range(i - 1, max(-1, i - LEAK_SPAN), -1) if outlines(j) is not None]
+        after = [j for j in range(i, min(count, i + LEAK_SPAN)) if outlines(j) is not None]
+        pairs = [(a, b) for a in before[:2] for b in after[:2]]
+        return max((leak_match(np, outlines(a), outlines(b)) for a, b in pairs), default=1.0)
+
+    added, skipped = [], []
+    bright = np.flatnonzero(lift >= LEAK_FLOOR)
+    for run in np.split(bright, np.flatnonzero(np.diff(bright) > 1) + 1):
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        if not len(run) or run[0] < 3 or run[-1] > count - 4:
+            continue
+        first = last = peak = int(run[lift[run].argmax()])
+        if lift[peak] < LEAK_LIFT:
+            continue
+        while lift[first - 1] >= lift[peak] / 2:
+            first -= 1
+        while lift[last + 1] >= lift[peak] / 2:
+            last += 1
+        if last - first >= LEAK_FRAMES:
+            continue
+        window = range(max(3, first - LEAK_MARGIN), min(count - 4, last + 1 + LEAK_MARGIN) + 1)
+        links = {i: link(i) for i in window if outlines(i) is not None}
+        cut = min(links, key=links.get, default=None)
+        if cut is None or links[cut] >= LEAK_CUT:
+            continue
+        here = [c for c in cut_frames if c in window]
+        # A detected cut stays if it is a frame off, or in the plain frames just before.
+        start = cut
+        while start > window[0] and outlines(start - 1) is None:
+            start -= 1
+        same = [c for c in here if start - 1 <= c <= cut + 1]
+        cut = min(same, key=lambda c: abs(c - cut), default=cut)
+        weak = [
+            c
+            for c in here
+            if c != cut
+            and c not in keep
+            and not at_flash(c, flash_events)
+            and links.get(c, 1.0) > LEAK_REAL
+        ]
+        if cut not in here and not at_flash(cut, flash_events):
+            if any(abs(c - cut) <= SAME_CUT_FRAMES for c in set(here) - set(weak)):
+                continue  # Two cuts for one: which is right is unclear.
+            added.append(cut)
+        skipped += weak
+    return added, skipped
+
+
 def blur_strength(np, blurred, sharp):
     """The vertical Gaussian sigma, in pixels of a 720 px wide picture, that leaves `sharp` with
     the vertical detail of `blurred`. The two frames may differ by some camera motion."""
@@ -636,13 +750,13 @@ def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, se
 
 
 def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
-    """(detected cut frames, detector name, rhythm, flashes, blurs, plain black, double
-    cut times) with the optional NumPy extra."""
+    """(detected cut frames, detector name, rhythm, flashes, blurs, plain black, cut times, those
+    that slots skip) with the optional NumPy extra."""
     import camera_motion  # Imports reference_jobs, which routes analyses to this module.
 
     np = camera_motion.numpy()
     if np is None:
-        return [], "unavailable", None, [], [], [], []
+        return [], "unavailable", None, [], [], [], merged_cuts(scdet_cuts, [], duration), []
     # The camera-motion detector finds the dark and similar-looking cuts scdet misses.
     started = time.monotonic()
     frames = camera_motion.decode(path, directory, deadline)
@@ -667,13 +781,31 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
     cuts = [round(t * 30) for t in cut_times if t not in doubles]
     blur_events = blurs(np, frames, cuts, flash_events, deadline)
     blacks = black_parts([float((frame <= BLACK_LEVEL).mean()) for frame in frames])
+    # Last, so that it changes none of the above.
+    times = {math.floor(t * 30 + 0.5): t for t in cut_times if t not in doubles}
+    blurred = [event.cut_frame for event in blur_events]
+    added, skipped = leak_cuts(np, frames, list(times), blurred, flash_events, deadline)
+    if len(added) > len(skipped) and len(times) + len(added) - len(skipped) >= beats.MAX_SLOTS:
+        added, skipped = [], []  # More cuts could make a 61st slot.
+    detected = sorted([*detected, *added])
+    cut_times = sorted([*cut_times, *(cut / 30 for cut in added)])
+    doubles = sorted([*doubles, *(times[cut] for cut in skipped)])
     del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)
     started = time.monotonic()
     samples = reference_audio(np, path, directory, deadline)
     rhythm = beats.analyze(np, samples) if samples is not None and len(samples) else None
     timings.rhythm_seconds = round(time.monotonic() - started, 3)
-    return detected, "camera-motion-cuts-v2", rhythm, flash_events, blur_events, blacks, doubles
+    return (
+        detected,
+        "camera-motion-cuts-v2",
+        rhythm,
+        flash_events,
+        blur_events,
+        blacks,
+        cut_times,
+        doubles,
+    )
 
 
 def pipeline(current_source, directory, stop, deadline):
@@ -738,10 +870,9 @@ def pipeline(current_source, directory, stop, deadline):
         scdet_cuts, count = parse_detector(result.stdout, duration, stop, deadline)
         timings = Timings(scdet_seconds=round(time.monotonic() - began, 3))
         color.guard(stop, deadline)
-        detected, detector, rhythm, flash_events, blur_events, blacks, doubles = detect_more(
+        detected, detector, rhythm, flash_events, blur_events, blacks, cuts, doubles = detect_more(
             path, directory, deadline, timings, scdet_cuts, duration
         )
-        cuts = merged_cuts(scdet_cuts, detected, duration)
         logger.info(
             "Pacing: %d scdet cuts, %d detected, %d shots; rhythm %s; scdet %.2f s, "
             "detector %.2f s, rhythm %.2f s",
