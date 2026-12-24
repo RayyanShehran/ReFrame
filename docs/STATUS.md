@@ -2,6 +2,19 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Captions over wide clips keep the reference size — 2026-12-25
+
+Detected captions were multiplied by the picture's share of the frame height, so a wide clip in a
+vertical video (31.6% of the height) drew them at about a third of the reference size. They now keep
+the size that was read. The width limit still applies, and with bars above and below every line
+stays inside the picture: a caption is moved just enough to fit, and shrunk only when its lines are
+taller than the picture. Full pictures and side bars are unchanged, and so are manual styles.
+
+On four copied projects, 37 of 39 captions keep their exact size, position and line breaks. The
+other two, on one vertical video, went from 0.70-0.78% of the frame height to 2.34% in the full
+render; the reference has 2.34%. Saved captions change only when they are generated again. A caption
+that spans a cut is still placed for the clip at its middle. No schema change.
+
 ## Cuts under light leaks — 2026-12-24
 
 A light leak over a cut now gives one slot start, where the picture changes, instead of cuts at the
