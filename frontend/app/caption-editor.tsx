@@ -9,7 +9,7 @@ import { defaultStyle, readStyle, validFont, FontPicker, StyleControls, type Cap
 import { CaptionAppearancePreview, type AppearanceContext } from "./caption-appearance-preview";
 
 import { AnimationControls, defaultAnimation, readAnimation, type Animation } from "./caption-animation";
-import { Badge, Banner, Details } from "./ui";
+import { Badge, Banner, Confirm, Details } from "./ui";
 
 type Mode = "whole" | "cuts" | "sequence";
 type CueAppearance = { style: CaptionStyle; animation: Animation; font_binding: FontBinding };
@@ -174,11 +174,11 @@ export function CaptionEditor({ projectId, planState, sequenceState = emptySeque
         {invalidIndex >= 0 && <Banner tone="danger" role="alert" id={`cue-error-${projectId}`}>Cue {invalidIndex + 1}: use finite ordered nonoverlapping times inside the output, nonempty text, at most 200 characters and three lines.</Banner>}
         {enabled && !cues.length && <p>Add at least one cue before enabling captions.</p>}
         <button disabled={cues.length >= 200} onClick={() => { const start = cues.length ? Number(cues[cues.length - 1].end) : 0; setSelectedCue(cues.length); setCues(all => [...all, { start: String(Number.isFinite(start) ? start : 0), end: String(Math.min(duration ?? 120, (Number.isFinite(start) ? start : 0) + 1)), text: "" }]); setConfirm(false); }}>Add cue</button>
-        {confirm && <div role="group" aria-label="Confirm caption timeline rebind"><p>Rebind to {mode === "sequence" ? `sequence revision ${sequenceState.revision}` : mode === "cuts" ? `cut plan revision ${planState.revision}` : "the whole clip"}? Text and entered times are preserved and every cue is revalidated. No cue shifts or truncation.</p><button disabled={!canSave} onClick={() => void run("save")}>Confirm rebind and save</button><button onClick={() => setConfirm(false)}>Cancel rebind</button></div>}
       </fieldset>
       {appearance && track && <details><summary>Reference evidence & assisted appearance · selected cue</summary><CaptionAppearancePreview sourceKey={sourceKey} key={`appearance-${projectId}`} projectId={projectId} track={track} ready={ready} dirty={dirty} disabled={busy || proposalBusy || fontBusy || matchBusy || motionBusy} onMotionBusy={setMotionBusy} context={appearance} plan={planState} sequence={sequenceState} onFontChoice={font => setStyle(v => ({ ...v, font, font_origin: "assisted" }))} onMatchBusy={setMatchBusy} draftStyle={style} onAppearance={patch => setStyle(v => ({ ...v, ...patch }))} onAnimation={patch => setAnimation(v => readAnimation({ ...v, ...patch }))} /></details>}
     </>}
-    <WorkspaceSurface name="footer"><button disabled={busy || proposalBusy || fontBusy || matchBusy || motionBusy} onClick={() => void run("reload")}>{dirty ? "Discard caption changes and reload" : "Reload saved captions"}</button>
+    <WorkspaceSurface name="footer">{confirm && <Confirm aria-label="Confirm caption timeline rebind" onCancel={() => setConfirm(false)}><p>Rebind to {mode === "sequence" ? `sequence revision ${sequenceState.revision}` : mode === "cuts" ? `cut plan revision ${planState.revision}` : "the whole clip"}? Text and entered times are preserved and every cue is revalidated. No cue shifts or truncation.</p><button disabled={!canSave || busy} onClick={() => void run("save")}>Confirm rebind and save</button><button onClick={() => setConfirm(false)}>Cancel rebind</button></Confirm>}
+      <button disabled={busy || proposalBusy || fontBusy || matchBusy || motionBusy} onClick={() => void run("reload")}>{dirty ? "Discard caption changes and reload" : "Reload saved captions"}</button>
       {result && <button className="button-primary" disabled={busy || proposalBusy || fontBusy || matchBusy || motionBusy || !canSave || (!dirty && !needsRebind)} onClick={() => { if (needsRebind) setConfirm(true); else void run("save"); }}>Save captions</button>}</WorkspaceSurface>
     {busy && <Badge state="working" role="status">Saving, importing or loading captions…</Badge>}
     <Details><p className="hint">Optional reference OCR updates only matching text, never your cues. Times use the final output timeline after cuts: start inclusive, end exclusive. Saving does not create a video preview.</p>

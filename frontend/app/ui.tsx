@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useId, type ButtonHTMLAttributes, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 
 // UI primitives: native elements with the design-token styles in globals.css. Every prop passes
 // through, so accessible names, roles and handlers stay exactly what the caller gives.
@@ -42,6 +42,24 @@ export function Field({ label, hint, children, className }: { label: ReactNode; 
 
 export function EmptyState({ title, children, action, className, ...props }: HTMLAttributes<HTMLDivElement> & { title: ReactNode; action?: ReactNode }) {
   return <div className={join("empty-state", className)} {...props}><p className="empty-state-title">{title}</p>{children && <div className="hint">{children}</div>}{action}</div>;
+}
+
+/** An inline confirmation. It opens with keyboard focus, which also scrolls it into view, Escape cancels,
+ * and closing returns focus to the button that opened it, or to its menu when that button is gone. */
+export function Confirm({ onCancel, className, children, ...props }: HTMLAttributes<HTMLDivElement> & { onCancel: () => void }) {
+  const node = useRef<HTMLDivElement>(null), openers = useRef<(HTMLElement | null | undefined)[]>([]);
+  useEffect(() => {
+    if (!openers.current.length) {
+      const opener = document.activeElement as HTMLElement | null;
+      openers.current = [opener, opener?.closest("details")?.querySelector("summary")];
+    }
+    node.current?.focus();
+    return () => {
+      if (document.activeElement === document.body) openers.current.find(value => value?.isConnected)?.focus();
+    };
+  }, []);
+  return <div role="group" ref={node} tabIndex={-1} className={join("confirm", className)}
+    onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); onCancel(); } }} {...props}>{children}</div>;
 }
 
 /** Ordered steps with the current one marked; earlier steps read as done. */

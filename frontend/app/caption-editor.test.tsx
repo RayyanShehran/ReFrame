@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CaptionEditor } from "./caption-editor";
+import { GuidedWorkspace, WorkspaceSection } from "./guided-workspace";
 import { defaultAnimation } from "./caption-animation";
 import { defaultStyle } from "./caption-style-controls";
 vi.mock("./transcription-review", () => ({ TranscriptionReview: () => null }));
@@ -165,4 +166,22 @@ it("retains individual cue appearances through text edit, save and refresh", asy
   view.unmount(); render(<CaptionEditor projectId="one" planState={plan} onState={vi.fn()} />);
   expect(await screen.findByLabelText("Cue 1 text")).toHaveValue("Edited");
   expect(screen.getByText(/Cue appearance.*Poppins/)).toBeInTheDocument();
+});
+
+it("opens the save confirmation beside Save with keyboard focus, and cancelling changes nothing", async () => {
+  const track = { ...initial.track, enabled: true, revision: 1, cues: [{ start: .5, end: 1, text: "Keep me" }], timeline: { mode: "cuts", plan_revision: 1, duration_seconds: 3 } };
+  const fetcher = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(async () => ok({ ...initial, status: "ready", track }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<GuidedWorkspace hasFootage><WorkspaceSection section="captions"><CaptionEditor projectId="one" planState={plan} onState={vi.fn()} /></WorkspaceSection></GuidedWorkspace>);
+  fireEvent.click(screen.getByRole("button", { name: "Captions" }));
+  const save = await screen.findByRole("button", { name: "Save captions" });
+  save.focus(); fireEvent.click(save);
+  const group = screen.getByRole("group", { name: "Confirm caption timeline rebind" });
+  expect(group).toHaveFocus();
+  expect(save.closest(".editor-inspector-footer")).toContainElement(group);
+  fireEvent.click(within(group).getByRole("button", { name: "Cancel rebind" }));
+  expect(group).not.toBeInTheDocument();
+  expect(save).toHaveFocus();
+  expect(screen.getByLabelText("Cue 1 text")).toHaveValue("Keep me");
+  expect(fetcher.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(0);
 });

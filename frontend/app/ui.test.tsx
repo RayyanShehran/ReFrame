@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { StrictMode, useState } from "react";
 import { expect, it, vi } from "vitest";
-import { Badge, Banner, Button, Details, EmptyState, Field, Panel, ProgressSteps } from "./ui";
+import { Badge, Banner, Button, Confirm, Details, EmptyState, Field, Panel, ProgressSteps } from "./ui";
 
 it("renders a native button that passes every prop through and defaults to type=button", () => {
   const click = vi.fn();
@@ -65,4 +66,21 @@ it("closes a panel's Details disclosure by default and keeps its text in the doc
   expect(summary.parentElement).toHaveClass("panel-details");
   expect(summary.parentElement).not.toHaveAttribute("open");
   expect(screen.getByText("Saved audio · Revision 6")).not.toBeVisible();
+});
+
+it("opens a confirmation with keyboard focus, cancels on Escape and hands focus back", () => {
+  const confirmed = vi.fn();
+  function Host() {
+    const [open, setOpen] = useState(false);
+    return <><button onClick={() => setOpen(true)}>Remove</button>{open && <Confirm aria-label="Confirm removal" onCancel={() => setOpen(false)}><button onClick={confirmed}>Yes</button></Confirm>}</>;
+  }
+  render(<StrictMode><Host /></StrictMode>);
+  const opener = screen.getByRole("button", { name: "Remove" });
+  opener.focus(); fireEvent.click(opener);
+  const group = screen.getByRole("group", { name: "Confirm removal" });
+  expect(group).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Yes" }), { key: "Escape" });
+  expect(group).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+  expect(confirmed).not.toHaveBeenCalled();
 });
