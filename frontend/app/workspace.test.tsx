@@ -206,3 +206,26 @@ it("creates a song project from the same Start from choice as the main create sc
   expect(JSON.parse(String(post[1]!.body))).toEqual({ name: "My song", kind: "song" });
   expect(window.location.search).toContain(song.id);
 });
+
+it("reports a deletion to its host by keyboard-ready dialog and keeps the open project when another goes", async () => {
+  window.history.replaceState(null, "", `/?project=${first.id}`);
+  let saved = [first, second];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (options.method === "DELETE") { saved = saved.filter(p => !url.endsWith(p.id)); return ok(null, 204); }
+    return ok(url.endsWith("/api/projects") ? saved : first);
+  }));
+  const deleted: string[] = [], opened: (string | null)[] = [];
+  render(<Workspace onProjectChange={id => opened.push(id)} onDeleted={id => deleted.push(id)} />);
+  await screen.findByRole("heading", { name: "First" });
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Second" }));
+  expect(screen.getByRole("dialog")).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(saved).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Delete Second" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open Second" })).not.toBeInTheDocument());
+  expect(deleted).toEqual([second.id]);
+  expect(opened).toEqual([]);
+  expect(screen.getByRole("heading", { name: "First" })).toBeInTheDocument();
+});

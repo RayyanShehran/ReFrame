@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AutomaticMaker } from "./automatic-maker";
-vi.mock("./workspace", () => ({ Workspace: () => <div>Advanced editor<input aria-label="Custom caption draft" defaultValue="Saved" /></div> }));
+vi.mock("./workspace", () => ({ Workspace: ({ onDeleted }: { onDeleted?: (id: string) => void }) => <div>Advanced editor<input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
 const pid = "11111111-1111-4111-8111-111111111111";
 const metadata = { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" };
 const library = (count: number) => ({ clips: Array.from({ length: count }, (_, i) => ({ id: `11111111-1111-4111-8111-${String(i).padStart(12,"0")}`, name: `Clip ${i}`, primary: i===0, available: true, sha256: "a".repeat(64), metadata })), total_bytes: count*1000, max_clips: 10, max_bytes: 500*1024*1024 });
@@ -246,4 +246,121 @@ it("lists recent projects on the Create screen with known status and opens one",
   fireEvent.click(within(recent).getByRole("button", { name: "Open Beach edit" }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("project")).toBe(pid));
   expect(screen.queryByRole("region", { name: "Recent projects" })).not.toBeInTheDocument();
+});
+
+const beach = { id: pid, name: "Beach edit", reference: { canonical_url: "https://www.tiktok.com/@fixture/video/1" }, status: "active", created_at: "2026-12-20T10:00:00+00:00" };
+const old = { ...beach, id: "22222222-2222-4222-8222-222222222222", name: "Old edit" };
+const gone = { ok: false, status: 404, json: async () => ({ error: { code: "project_not_found", message: "This project no longer exists." } }) } as Response;
+/** A server that holds these projects; `refuse` makes every deletion fail. */
+function projectServer(refuse = false) {
+  let saved = [beach, old]; const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = url.split("/api/projects")[1], id = path.split("/")[1], method = init.method ?? "GET";
+    calls.push(`${method} ${path}`);
+    if (!id) return ok(saved);
+    if (!saved.some(p => p.id === id)) return gone;
+    if (method === "DELETE") {
+      if (refuse) return { ok: false, status: 500, json: async () => ({ error: { code: "cleanup_failure", message: "The project files could not be removed. Retry deletion." } }) } as Response;
+      saved = saved.filter(p => p.id !== id); return { ok: true, status: 204, json: async () => { throw new Error("No body"); } } as unknown as Response;
+    }
+    if (path.endsWith("/clips")) return ok(library(2));
+    if (path.endsWith("/render")) return ok({ output: { output_id: "saved-output" } });
+    if (path.includes("/generation")) return ok({ project_id: id, revision: 1, status: "ready", stage: "Rendering", output_id: "saved-output", options: null, notices: [], failure_code: null, message: null });
+    return ok(saved.find(p => p.id === id));
+  }));
+  return calls;
+}
+const menu = () => within(document.querySelector(".project-switcher") as HTMLElement);
+
+it("deletes the open project from Saved videos after a confirmation and returns to a clean start", async () => {
+  window.history.replaceState(null, "", `/?project=${pid}`);
+  const calls = projectServer();
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video");
+  const remove = await menu().findByRole("button", { name: "Delete Beach edit" });
+  remove.focus(); fireEvent.click(remove);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveFocus();
+  expect(dialog).toHaveTextContent("Delete “Beach edit”?");
+  expect(dialog).toHaveTextContent("@fixture");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel deletion" }));
+  expect(dialog).not.toBeInTheDocument();
+  expect(remove).toHaveFocus();
+  expect(calls.filter(call => call.startsWith("DELETE"))).toEqual([]);
+  expect(screen.getByLabelText("Generated video")).toBeInTheDocument();
+  fireEvent.click(remove);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  await waitFor(() => expect(screen.getByLabelText("TikTok reference link")).toHaveValue(""));
+  expect(screen.getByLabelText("TikTok reference link")).toBeEnabled();
+  expect(screen.queryByLabelText("Generated video")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(window.location.search).toBe("");
+  expect(screen.queryByRole("button", { name: "Open Beach edit" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open Old edit" })).toBeInTheDocument();
+});
+
+it("leaves the open project alone when another one is deleted", async () => {
+  window.history.replaceState(null, "", `/?project=${pid}`);
+  const calls = projectServer();
+  render(<AutomaticMaker />);
+  const video = await screen.findByLabelText("Generated video");
+  fireEvent.click(await menu().findByRole("button", { name: "Delete Old edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  await waitFor(() => expect(menu().queryByRole("button", { name: "Delete Old edit" })).not.toBeInTheDocument());
+  expect(video).toBeInTheDocument();
+  expect(window.location.search).toContain(pid);
+  expect(calls.filter(call => call.includes("cancel"))).toEqual([]);
+});
+
+it("keeps the project and says why when a deletion fails", async () => {
+  window.history.replaceState(null, "", `/?project=${pid}`);
+  projectServer(true);
+  render(<AutomaticMaker />);
+  const video = await screen.findByLabelText("Generated video");
+  fireEvent.click(await menu().findByRole("button", { name: "Delete Beach edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("could not be removed");
+  expect(screen.getByRole("button", { name: "Confirm delete" })).toBeEnabled();
+  expect(video).toBeInTheDocument();
+  expect(menu().getByRole("button", { name: "Delete Beach edit" })).toBeInTheDocument();
+});
+
+it("returns to a clean start when Customize deletes the open project, or its address is opened later", async () => {
+  window.history.replaceState(null, "", `/?project=${pid}`);
+  projectServer();
+  const view = render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video");
+  fireEvent.click(screen.getByRole("button", { name: "Customize" }));
+  await act(async () => { await fetch(`http://x/api/projects/${pid}`, { method: "DELETE" }); });
+  fireEvent.click(screen.getByRole("button", { name: "Report deletion" }));
+  await waitFor(() => expect(screen.queryByText("Advanced editor")).not.toBeInTheDocument());
+  expect(window.location.search).toBe("");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  view.unmount();
+  window.history.replaceState(null, "", `/?project=${pid}`);
+  render(<AutomaticMaker />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("no longer exists");
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(screen.getByLabelText("TikTok reference link")).toBeEnabled();
+});
+
+it("shows the project limit beside Generate and opens Saved videos from there", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:fixture"), revokeObjectURL: vi.fn() }));
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (init.method === "POST" && !url.endsWith("/inspect")) { posts.push(url); return { ok: false, status: 409, json: async () => ({ error: { code: "project_limit", message: "You can save up to 10 projects. Delete one first." } }) } as Response; }
+    return ok([beach]);
+  }));
+  render(<AutomaticMaker />);
+  await screen.findByRole("region", { name: "Recent projects" });
+  fireEvent.change(screen.getByLabelText("TikTok reference link"), { target: { value: "https://www.tiktok.com/@fixture/video/6718335390845095173" } });
+  fireEvent.change(screen.getByLabelText("Choose your clips"), { target: { files: [new File(["x"], "clip.mp4", { type: "video/mp4" })] } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("up to 10 projects");
+  expect(alert.closest(".generate-controls")).toContainElement(screen.getByRole("button", { name: "Generate video" }));
+  expect(posts).toHaveLength(1);
+  fireEvent.click(within(alert).getByRole("button", { name: "Open Saved videos" }));
+  expect(document.querySelector(".project-switcher")).toHaveAttribute("open");
+  expect(screen.getByText("Saved videos")).toHaveFocus();
 });

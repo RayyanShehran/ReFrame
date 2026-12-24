@@ -76,6 +76,9 @@ body { margin: 0; background: var(--color-bg); color: var(--color-text); font-fa
 .topbar .project-switcher > summary { min-height: 36px; padding: 6px 12px; gap: 10px; background: transparent; border-radius: var(--radius-md); font-size: var(--text-md); }
 .topbar .project-switcher[open] > :not(summary) { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: min(600px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; margin: 0; padding: 16px; list-style: none; background: var(--color-surface-1); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
 .topbar .project-switcher[open] > ul > li { padding: 4px 0; }
+.saved-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.saved-row > small { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.project-switcher .confirm { flex: 1 1 100%; margin-top: 8px; }
 .connectivity { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--secondary); }
 .status-dot { flex: none; width: 7px; height: 7px; border: 1px solid var(--secondary); border-radius: 50%; }
 .status-dot.connected { background: var(--accent); border-color: var(--accent); }
