@@ -435,7 +435,9 @@ user [re-analyses](#existing-projects-re-analyse).
 
 ### Limits
 
-- The rule was set on the same eleven videos it was checked on. A blind test is still to come.
+- The rule was set on the same eleven videos it was checked on. In the [blind
+  test](#blind-test--2026-12-24) main already had every cut under a leak, so **adding or moving a cut
+  is still not blind tested**; only skipping a false one is, once.
 - The new cut can be one frame off. If the light leaves no outlines at all, it is the first frame
   that shows the new shot again.
 - Kept as unclear, though wrong by eye: cuts at a leak without a cut under it (third 968, n9 245 and
@@ -466,3 +468,19 @@ A saved rd project was re-analysed in the app: 17 slots were kept and 4 changed,
 clip position and framing. The render cuts at 359 and 566, and a second run changed nothing.
 
 Tests: `test_leak_cuts.py`.
+
+### Blind test — 2026-12-24
+
+Three videos the rule had never seen, analysed with main and with the frozen rule. The results were
+saved before any frame was looked at (`evidence/transitions/light-leaks/blind/`).
+
+| Reference | Cuts under a leak or wash | Already right on main | Changed by the rule |
+|---|---|---|---|
+| `miguelberns` 7326159073425050885 | 4 | 4 | the false cut at 253 is skipped, 6 → 5 slots |
+| `letyoursoulshinethrough` 7525235996464647438 | 12 | 12 | nothing; the washes lift 46-58, under the limit of 75 |
+| `hugo.delhaye0` 7722823989780958497 | none seen | - | nothing |
+
+The one change is right: 253 is where the light leaves, inside one shot. No right cut was lost. But
+main already had all 16 cuts under leaks on the right frame, so the test says nothing about adding or
+moving a cut. Only frames around detected cuts were looked at, so a cut that both versions miss would
+not show.

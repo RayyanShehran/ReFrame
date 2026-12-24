@@ -8,7 +8,8 @@ A light leak over a cut now gives one slot start, where the picture changes, ins
 leak's start, peak or end. The leak's light and color washes are not drawn. Unclear leaks keep their
 cuts. On eleven references, cuts under a leak within a frame go from 9 to 14 of 15; five references
 change slots, and flashes, blurs, black and lengths stay the same. Set and checked on the same
-videos; a blind test is still to come. No schema or pacing-algorithm bump: existing projects get this
+videos. In a blind test on three more, the only change was right (a false cut skipped), but main
+already had all 16 cuts under leaks, so adding or moving a cut is still not blind tested. No schema or pacing-algorithm bump: existing projects get this
 through Re-analyse. [Rule, evidence and limits](TRANSITIONS.md#cuts-under-a-light-leak).
 
 ## Plain black — 2026-12-24
