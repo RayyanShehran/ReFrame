@@ -347,56 +347,72 @@ def sample(path, interval, directory, deadline):
     start, end = interval or (0, duration)
     if not 0 <= start < end <= duration + 1 / 30:
         raise ReferenceError(422, "invalid_range", "Color sampling range exceeds source duration.")
-    length = end - start
-    filters = (
-        f"setpts=PTS-STARTPTS,trim=start={start:.12f}:end={end:.12f},"
-        f"setpts=PTS-{start + length / 24:.12f}/TB,"
-        f"fps={12 / length:.12f}:start_time=0:round=near:eof_action=pass,"
-        "scale=64:64:flags=area:in_color_matrix=bt709:out_color_matrix=bt709:"
-        f"in_range={'full' if metadata.color_range == 'pc' else 'limited'}:out_range=full,"
-        "format=rgb24"
-    )
-    raw = render.tool(
-        [
-            shutil.which("ffmpeg") or "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-xerror",
-            "-abort_on",
-            "empty_output",
-            "-threads",
-            "1",
-            "-filter_threads",
-            "1",
-            "-protocol_whitelist",
-            "file",
-            "-i",
-            str(path),
-            "-map",
-            f"0:{video['index']}",
-            "-an",
-            "-sn",
-            "-dn",
-            "-vf",
-            filters,
-            "-frames:v",
-            "12",
-            "-fps_mode",
-            "passthrough",
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            "-",
-        ],
-        directory,
-        "transfer-samples",
-        deadline,
-        60,
-        12 * 64 * 64 * 3,
-        temp_budget=TEMP_BUDGET,
-    )
+
+    def decode(start):
+        length = end - start
+        filters = (
+            f"setpts=PTS-STARTPTS,trim=start={start:.12f}:end={end:.12f},"
+            f"setpts=PTS-{start + length / 24:.12f}/TB,"
+            f"fps={12 / length:.12f}:start_time=0:round=near:eof_action=pass,"
+            "scale=64:64:flags=area:in_color_matrix=bt709:out_color_matrix=bt709:"
+            f"in_range={'full' if metadata.color_range == 'pc' else 'limited'}:out_range=full,"
+            "format=rgb24"
+        )
+        return render.tool(
+            [
+                shutil.which("ffmpeg") or "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-xerror",
+                "-abort_on",
+                "empty_output",
+                "-threads",
+                "1",
+                "-filter_threads",
+                "1",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                str(path),
+                "-map",
+                f"0:{video['index']}",
+                "-an",
+                "-sn",
+                "-dn",
+                "-vf",
+                filters,
+                "-frames:v",
+                "12",
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
+            directory,
+            "transfer-samples",
+            deadline,
+            60,
+            12 * 64 * 64 * 3,
+            temp_budget=TEMP_BUDGET,
+        )
+
+    try:
+        raw = decode(start)
+    except engine.RetrievalFailure as error:
+        if error.code != "render_failed":
+            raise
+        # A range shorter than one picture can hold no picture start: use the picture on screen.
+        import frame_preview
+
+        times = frame_preview.picture_times(path, video, directory, deadline)
+        shown = max((t for t in times if t <= start), default=start)
+        if shown == start:
+            raise
+        raw = decode(max(0.0, shown - 0.0005))  # early: listed times are rounded
     return transfer.pixels(raw)
 
 

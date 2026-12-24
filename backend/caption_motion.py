@@ -65,7 +65,7 @@ def generate(project_id, request):
             if spec.sequence
             else spec.edit_plan.output_frames
             if spec.edit_plan
-            else edit_plan.frames(duration, ROUND_CEILING)
+            else edit_plan.frames(duration)
         )
         if spec.edit_plan and spec.edit_plan.footage_frames > edit_plan.frames(
             duration, edit_plan.ROUND_FLOOR

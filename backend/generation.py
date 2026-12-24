@@ -1130,12 +1130,25 @@ async def worker(project_id, operation_id, data, stop):
         failure = ("interrupted", "Generation stopped. Retry explicitly to resume safe saved work.")
     except Exception:
         logger.exception("Generation failed; internal details withheld from UI")
-        failure = ("generation_failed", "Generation failed. Retry or open Details.")
+        failure = ("generation_failed", unexpected(operation.stage))
     finally:
         if failure:
             operation.status = "failed"
             operation.failure_code, operation.message = failure
             await finish_thread(persist, project_id, operation, bound, safe)
+
+
+def unexpected(stage):
+    """What to tell the user after an error with no message of its own; the log has the cause."""
+    if stage == STAGES[3]:
+        return (
+            "Something went wrong while reading the captions, so they were not read. "
+            "Your finished steps are saved. Retry caption reading, or continue without captions."
+        )
+    return (
+        f"Something went wrong at “{stage}”. Your clips and finished steps are saved. "
+        "Press Retry generation. If it fails again, the window running ReFrame shows the cause."
+    )
 
 
 def song_framing(project_id):
@@ -1264,6 +1277,7 @@ def prepare_captions(project_id, mode, stop, deadline, operation):
                     project_id, source, directory, stop, deadline
                 )
                 incomplete = evidence.pop("unreadable_samples", 0)
+                evidence.pop("vision", None)  # what the user should know of it is in the notices
                 observed_window = evidence.pop("observed_window", None)
                 excluded_intervals = evidence.pop("excluded_intervals", [])
                 observations = [

@@ -122,11 +122,8 @@ def tool(args, directory, name, deadline, limit=65536):
     )
 
 
-def moment(path, video, duration, requested, directory, deadline):
-    if requested > duration:
-        raise ReferenceError(
-            422, "invalid_timestamp", "Choose a source time within the footage duration."
-        )
+def picture_times(path, video, directory, deadline):
+    """When each shown picture of the video starts, in seconds after the first one."""
     raw = tool(
         [
             shutil.which("ffprobe") or "ffprobe",
@@ -138,9 +135,9 @@ def moment(path, video, duration, requested, directory, deadline):
             str(video["index"]),
             "-show_packets",
             "-show_entries",
-            "packet=pts_time",
+            "packet=pts_time,flags",
             "-of",
-            "json",
+            "json=compact=1",
             str(path),
         ],
         directory,
@@ -156,11 +153,20 @@ def moment(path, video, duration, requested, directory, deadline):
         for packet in packets
     ):
         raise ValueError("Missing frame timestamps")
-    times = [float(packet["pts_time"]) for packet in packets]
-    if not all(math.isfinite(value) for value in times):
+    # Pictures an edit list cuts off are flagged D: they are never shown.
+    times = [float(p["pts_time"]) for p in packets if "D" not in p.get("flags", "")]
+    if not times or not all(math.isfinite(value) for value in times):
         raise ValueError("Invalid frame timing")
     origin = min(times)
-    times = sorted(set(value - origin for value in times))
+    return sorted(set(value - origin for value in times))
+
+
+def moment(path, video, duration, requested, directory, deadline):
+    if requested > duration:
+        raise ReferenceError(
+            422, "invalid_timestamp", "Choose a source time within the footage duration."
+        )
+    times = picture_times(path, video, directory, deadline)
     if times[-1] >= duration + 0.1:
         raise ValueError("Frame timing exceeds the video duration")
     # The frame displayed at this moment, including the final decodable frame at EOF.
