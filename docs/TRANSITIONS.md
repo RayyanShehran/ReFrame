@@ -1,12 +1,14 @@
-# Transitions: flashes and blurs
+# Transitions: flashes, blurs and plain black
 
 Reference edits often cut through a flash: a few frames of flat white, sometimes fading to black,
 between two shots. Until this change both cut detectors cut at the flash's start, its end and
 sometimes in between. The flash then became 2–3 slots of 3–10 frames, each filled with ordinary
 footage. Now a flash is one cut plus a flash effect. A cut can also be hidden in a quick vertical
-motion blur; that blur is copied onto the slots either side of the cut ([below](#blurs)). Other
-transition types (light leak, dissolve, black gap) are not recognised yet; see the recon notes in
-the e2e evidence (`evidence/transitions/recon.md`).
+motion blur; that blur is copied onto the slots either side of the cut ([below](#blurs)). Plain
+black at the start, at the end or between two shots is copied too ([below](#plain-black)).
+
+**Not copied:** title cards and logos on black (they stay ordinary slots filled with footage), light
+leaks, color washes, dissolves and slow fades.
 
 ## Detection (pacing analysis)
 
@@ -90,9 +92,9 @@ If the measurement is the same as the saved one, nothing is written. Otherwise:
 
 | | What happens |
 | --- | --- |
-| Slot with the same reference frame range | Keeps its id, so also its clip, start, length, place, framing and own color match. Only its flash and blurs change. |
+| Slot with the same reference frame range | Keeps its id, so also its clip, start, length, place, framing and own color match. Only its flash, blurs and black change. |
 | Slot the user added or removed | Stays added or removed. |
-| Merged or moved slot | Follows the old slot that covers more than half of it: the same clip, the same source frame at the same reference frame, and its framing. Its own color match and custom length are reset. |
+| Merged or moved slot | Follows the old slot that covers more than half of it, not counting its [black](#plain-black): the same clip, the same source frame at the same reference frame, and its framing. Its own color match and custom length are reset. |
 | Merged or moved slot without such an old slot | Needs footage; the result names it. |
 | Captions | Text, timing and style never change. They follow the new slot revision when no kept slot moved in the output; otherwise they ask for the usual confirmation. |
 | Single-clip cut plan | Stays valid if the shot lengths are the same, otherwise stale. |
@@ -324,3 +326,82 @@ were analysed on the branch. Slot counts, total lengths, flashes and blurs are t
 C now has 9 of 9 cuts on the exact frame and no doubles.
 
 Tests: `test_double_cuts.py` and `test_reanalysis.py`.
+
+## Plain black
+
+Some references end on black, open on it or hold it between two shots. It used to become a slot
+filled with footage. Now it belongs to the slot before it, or to the first slot, and is drawn as
+black.
+
+### Detection
+
+`pacing_analysis.black_parts` runs on the same gray frames, so it also needs the NumPy extra.
+
+- **Plain:** at least 99.9% of a frame's pixels have a luma of 10 or less (`BLACK_PLAIN`,
+  `BLACK_LEVEL`). The blackest frame of a normal scene in the first eight references is 88.8% black.
+- **Length:** at least 5 frames, 0.17 s (`BLACK_FRAMES`). Black of 1-4 frames between bright shots
+  is a [black flash](#detection-pacing-analysis), and three references open or end with 3-4 black
+  frames.
+- **Title cards:** if the picture right before or after the plain frames stays at least 90% black
+  for 10 frames (`BLACK_CARD`), something small is appearing on the black, and it is left alone. A
+  fade usually gets brighter than that sooner.
+
+Each event is stored in the blueprint's optional `blacks` list as `{start_frame, frames}`. As with
+flashes there is no schema or pacing-algorithm bump. Older analyses have no list and give the same
+slots as before, until the user [re-analyses](#existing-projects-re-analyse).
+
+### Slots
+
+- Black after a shot is that slot's `black_out`: its last frames. The cuts around the black become
+  one, where the next shot starts. The cut is added if a fade hid it from the detectors, unless that
+  would make a 61st slot.
+- Black at the start is the first slot's `black_in`.
+- Total length and the length of the other slots do not change. A snapped cut takes its black along.
+- Black joined by 1-2 other frames counts as one. A video that is all black keeps its slots.
+- At least 3 frames of a slot stay visible. Saving in the editor keeps the black by slot ID.
+- Slots without black serialize exactly as before.
+- Footage matching, the slot's own color match and the reference frame in the preview use only the
+  visible part of the reference range. Own color matches made before stay valid.
+
+### Render
+
+A black fill covers the frames, after framing, grading, motion, blur and any bars. A flash right
+after the black is drawn over it, and captions stay on top. Sequences with black render as
+`sdr-eq-mp4-v15`; others keep their version and graph.
+
+### Limits
+
+- Only endings, and one opening, were seen in real references. Black between two shots was checked
+  with a made reference.
+- A caption, logo or watermark on the reference's black makes it not plain, so it is not copied.
+- The footage plays on unseen under the black, so a clip must be long enough for the whole slot.
+- Only the plain frames are copied. A fade into or out of them is not, so footage starts or stops at
+  full brightness.
+- A black flicker just before the black can make the detectors cut there. The last slot then shows
+  other footage for only a few frames: 3 in `rddbll` below.
+- Black at the start or the end does not move to a beat.
+- The single-clip plan and the per-shot camera motion still use the detected shots.
+
+### Evidence — 2026-12-24
+
+In the e2e worktree, `evidence/transitions/part-3/` (`measurements.md` first).
+
+| Reference | Plain black | Slots main → branch |
+|---|---|---|
+| third | 1138-1160, to the last frame | 23 → 22, the last is 1125-1161 with 23 black frames |
+| fk, fk90, handwritten, printed, A, B, C | none, title and logo cards in fk, B and C included | identical |
+| `rddbll` 7722096576167972109, not used to set the rule | 0-6 and 696-832, to the last frame | 23 → 23, same ranges |
+
+Cuts, flashes, blurs and total lengths of the first eight are the same as on main.
+
+- **third**, rendered in the app: footage up to 1137, black on 1138-1160, 1161 frames, and the same
+  sound as before to within one 16-bit step. Re-analysing the project kept 21 slots with clip,
+  framing and color, and its captions. The last slot follows the shot before the black. A second
+  run changed nothing.
+- **Gap in the middle:** third's first 468 frames with 261-280 painted black under a tone. In the
+  render exactly 261-280 are black, the tone covers the same frames, and the sound is not shifted.
+- **`rddbll`:** both ranges match a separate measurement of every frame, and nothing else matches.
+  Its flicker of 1-2 black frames is too short. The opening passes the title-card test narrowly:
+  its slow fade is down to 89.0% black by the tenth frame, and the limit is 90%.
+
+Tests: `test_black_parts.py`.
