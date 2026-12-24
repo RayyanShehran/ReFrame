@@ -178,8 +178,12 @@ def validate(project_id, match, stop=None, deadline=None, *, cache=None):
             or slot.clip_id != match.clip_id
             or slot.reference_start_frame is None
             or (slot.source_start_frame / 30, slot.source_end_frame / 30) != match.source_interval
-            or (slot.reference_start_frame / 30, slot.reference_end_frame / 30)
-            != match.reference_interval
+            # A match made before the slot's black was found stays valid.
+            or match.reference_interval
+            not in {
+                (slot.reference_start_frame / 30, slot.reference_end_frame / 30),
+                tuple(frame / 30 for frame in slot.visible_reference),
+            }
         ):
             raise ReferenceError(
                 409,
@@ -268,10 +272,7 @@ def inputs(project_id, request, stop=None, deadline=None):
                     path=path,
                     slot_id=id,
                     source_interval=(slot.source_start_frame / 30, slot.source_end_frame / 30),
-                    reference_interval=(
-                        slot.reference_start_frame / 30,
-                        slot.reference_end_frame / 30,
-                    ),
+                    reference_interval=tuple(frame / 30 for frame in slot.visible_reference),
                 )
             )
     signature = hashlib.sha256(

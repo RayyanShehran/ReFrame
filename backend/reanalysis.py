@@ -191,14 +191,21 @@ def overlap(a, b):
     )
 
 
+def visible(slot):
+    """The slot with the reference range that is not black."""
+    start, end = slot.visible_reference
+    return slot.model_copy(update={"reference_start_frame": start, "reference_end_frame": end})
+
+
 def merge(old, fresh, clips):
     """The user's slots over a new analysis: (slots, {new slot id: old slot it follows or None}).
 
-    A slot whose reference range is still a slot stays as it is, in place, with the new flash and
-    blurs. A new range replaces the old slots it overlaps, at the first one's place, and follows
-    the old slot that covers more than half of it: same clip, and the same source frame at the
-    same reference frame. Slots the user added have no range and stay; a new range that overlaps
-    none of the user's slots is one they removed, and stays removed.
+    A slot whose reference range is still a slot stays as it is, in place, with the new flash,
+    blurs and black. A new range replaces the old slots it overlaps, at the first one's place, and
+    follows the old slot that covers more than half of it: same clip, and the same source frame at
+    the same reference frame. Black does not count, since its footage is not seen. Slots the user
+    added have no range and stay; a new range that overlaps none of the user's slots is one they
+    removed, and stays removed.
     """
     ranges = {span(slot): slot for slot in fresh}
     kept = {span(slot) for slot in old if span(slot) in ranges}
@@ -209,8 +216,9 @@ def merge(old, fresh, clips):
         if not under:
             continue
         replaced |= {s.id for s in under}
-        best = max(under, key=lambda s: overlap(s, new))
-        if overlap(best, new) * 2 <= new.duration_frames:
+        seen = visible(new)
+        best = max(under, key=lambda s: overlap(s, seen))
+        if overlap(best, seen) * 2 <= span(seen)[1] - span(seen)[0]:
             best = None
         changed[new.id] = best
         length = new.duration_frames
@@ -238,6 +246,7 @@ def merge(old, fresh, clips):
                 update={
                     "flash": sequences.fitted(new.flash, length),
                     **sequences.fitted_blurs(new.blur_in, new.blur_out, length),
+                    **sequences.fitted_blacks(new.black_in, new.black_out, length),
                 }
             )
         result.append(slot)
@@ -299,6 +308,14 @@ def update_sequence(db, project_id, before, after, blueprint, clips, music, summ
     summary.needs_footage = [number[id] for id in changed if id in unassigned]
     if summary.needs_footage:
         summary.notes.append(f"Choose footage for {numbers(summary.needs_footage)}.")
+    dark = {s.id: (s.black_in, s.black_out) for s in old.slots}
+    black = [
+        number[s.id]
+        for s in new.slots
+        if (s.black_in or s.black_out) and dark.get(s.id) != (s.black_in, s.black_out)
+    ]
+    if black:
+        summary.notes.append(f"The reference's black is now part of {numbers(black)}.")
     merged = len(old.slots) - len(new.slots)
     if merged > 0:
         summary.notes.append(

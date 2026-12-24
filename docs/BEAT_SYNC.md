@@ -66,6 +66,8 @@ Evidence lives in `evidence/beats/` in the isolated e2e copy.
        previous slot, after the weaker of two [double cuts](TRANSITIONS.md#double-cuts) is skipped;
      - a detected flash's cuts become one cut with a flash effect first
        ([TRANSITIONS.md](TRANSITIONS.md)).
+     - [plain black](TRANSITIONS.md#plain-black) goes on the end of the slot before it, or the
+       start of the first slot.
    - The 60-slot cap still applies.
 4. **Beat snapping only where it can help.** The output's music is known only for `reference`
    and `mix` audio: output time t plays reference audio at t + offset. For each reference cut:

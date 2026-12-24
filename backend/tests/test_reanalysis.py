@@ -26,10 +26,10 @@ OLD = (1, 0.2, 1.8)
 FLASH = [pacing.FlashEvent(type="white", start_frame=30, frames=6, peak=250)]
 
 
-def project(local, lengths=(1, 1, 1), assign=True):
+def project(local, lengths=(1, 1, 1), assign=True, source=None):
     """A project whose saved slots, in shot order, each play the footage from their own start."""
     client, directory, _ = local
-    saved, _, _ = prepared(client, directory)
+    saved, _, _ = prepared(client, directory, source)
     pid = saved["id"]
     seed_pacing(pid, lengths, 5)
     url = f"/api/projects/{pid}/sequence"

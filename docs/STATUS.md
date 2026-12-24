@@ -2,6 +2,15 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Plain black — 2026-12-24
+
+Plain black of 5 frames or more at the start, at the end or between two shots is now drawn as black
+over the last frames of the slot before it, or the first frames of the first slot, instead of being
+filled with footage. Total length and sound do not change. Of eight references only third changes:
+its last 23 frames are black and it has 22 slots instead of 23. Title cards, logos, light leaks and
+color washes are not copied. No schema or pacing-algorithm bump: existing projects get this through
+Re-analyse. [Rule, evidence and limits](TRANSITIONS.md#plain-black).
+
 ## Double cuts — 2026-12-24
 
 When one transition is detected as two cuts 1-2 frames apart, slots now start at the one with the
