@@ -1,5 +1,29 @@
 {
   "$defs": {
+    "BlackEvent": {
+      "additionalProperties": false,
+      "description": "Plain black in the reference: frames start_frame .. start_frame + frames - 1 at 30 fps.",
+      "properties": {
+        "start_frame": {
+          "maximum": 3600,
+          "minimum": 0,
+          "title": "Start Frame",
+          "type": "integer"
+        },
+        "frames": {
+          "maximum": 3600,
+          "minimum": 5,
+          "title": "Frames",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_frame",
+        "frames"
+      ],
+      "title": "BlackEvent",
+      "type": "object"
+    },
     "BlurEvent": {
       "additionalProperties": false,
       "description": "A blur across a detected cut: the last `before` frames before cut_frame, at 30 fps, and the\nfirst `after` frames from it.",
@@ -492,6 +516,14 @@
       },
       "maxItems": 1000,
       "title": "Double Cut Timestamps",
+      "type": "array"
+    },
+    "blacks": {
+      "items": {
+        "$ref": "#/$defs/BlackEvent"
+      },
+      "maxItems": 1000,
+      "title": "Blacks",
       "type": "array"
     }
   },

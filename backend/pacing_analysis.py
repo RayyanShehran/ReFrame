@@ -57,6 +57,12 @@ BLUR_FLOOR = 4  # Laplacian energy under which a tile of a sharp frame is too pl
 HIDDEN_CUT = 0.29
 # Most blurred frames in all: 200 ms.
 HIDDEN_FRAMES = 6
+# Plain black (docs/TRANSITIONS.md). The darkest real frame of eight references is 89% black.
+BLACK_LEVEL = 10  # Luma of a black pixel, at most.
+BLACK_PLAIN = 0.999  # Share of black pixels.
+BLACK_FRAMES = FLASH_HOLD + 1  # Shorter black between bright shots is a flash.
+# Text or a logo on black: the picture stays this black for this long next to the plain part.
+BLACK_CARD, BLACK_CARD_FRAMES = 0.9, 10
 Seconds = Annotated[float, Field(ge=0, le=120, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=120, allow_inf_nan=False)]
 LIMITS = [
@@ -104,6 +110,13 @@ class BlurEvent(color.Schema):
     before: int = Field(ge=1, le=BLUR_FRAMES, strict=True)
     after: int = Field(ge=1, le=BLUR_FRAMES, strict=True)
     strength: float = Field(gt=0, le=40, allow_inf_nan=False)
+
+
+class BlackEvent(color.Schema):
+    """Plain black in the reference: frames start_frame .. start_frame + frames - 1 at 30 fps."""
+
+    start_frame: int = Field(ge=0, le=3600, strict=True)
+    frames: int = Field(ge=BLACK_FRAMES, le=3600, strict=True)
 
 
 class Timings(color.Schema):
@@ -158,6 +171,8 @@ class Blueprint(color.Schema):
     blurs: list[BlurEvent] = Field(default_factory=list, max_length=1000)
     # Candidate cuts that slots skip: the same transition as a stronger cut 1-2 frames away.
     double_cut_timestamps: list[PositiveSeconds] = Field(default_factory=list, max_length=1000)
+    # Plain black without a title or logo, likewise.
+    blacks: list[BlackEvent] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def consistent(self):
@@ -317,6 +332,28 @@ def flashes(means, stds, cut_frames):
                 )
             )
         i = end
+    return found
+
+
+def black_parts(shares):
+    """Plain black events from each frame's share of black pixels.
+
+    Black that carries on next to the plain part with something small on it is a title card, and
+    left alone. A fade gets brighter than that within a few frames.
+    """
+    found, count, i = [], len(shares), 0
+    while i < count:
+        end = i
+        while end < count and shares[end] >= BLACK_PLAIN:
+            end += 1
+        if end - i >= BLACK_FRAMES:
+            sides = (
+                shares[max(0, i - BLACK_CARD_FRAMES) : i],
+                shares[end : end + BLACK_CARD_FRAMES],
+            )
+            if not any(len(s) == BLACK_CARD_FRAMES and min(s) >= BLACK_CARD for s in sides):
+                found.append(BlackEvent(start_frame=i, frames=end - i))
+        i = end + 1
     return found
 
 
@@ -599,13 +636,13 @@ def reference_audio(np, path, directory, deadline, *, limit=120.1, start=0.0, se
 
 
 def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
-    """(detected cut frames, detector name, rhythm, flashes, blurs, double cut times) with the
-    optional NumPy extra."""
+    """(detected cut frames, detector name, rhythm, flashes, blurs, plain black, double
+    cut times) with the optional NumPy extra."""
     import camera_motion  # Imports reference_jobs, which routes analyses to this module.
 
     np = camera_motion.numpy()
     if np is None:
-        return [], "unavailable", None, [], [], []
+        return [], "unavailable", None, [], [], [], []
     # The camera-motion detector finds the dark and similar-looking cuts scdet misses.
     started = time.monotonic()
     frames = camera_motion.decode(path, directory, deadline)
@@ -629,13 +666,14 @@ def detect_more(path, directory, deadline, timings, scdet_cuts, duration):
     doubles = double_cuts(np, frames, cut_times, duration, flash_events)
     cuts = [round(t * 30) for t in cut_times if t not in doubles]
     blur_events = blurs(np, frames, cuts, flash_events, deadline)
+    blacks = black_parts([float((frame <= BLACK_LEVEL).mean()) for frame in frames])
     del frames
     timings.detector_seconds = round(time.monotonic() - started, 3)
     started = time.monotonic()
     samples = reference_audio(np, path, directory, deadline)
     rhythm = beats.analyze(np, samples) if samples is not None and len(samples) else None
     timings.rhythm_seconds = round(time.monotonic() - started, 3)
-    return detected, "camera-motion-cuts-v2", rhythm, flash_events, blur_events, doubles
+    return detected, "camera-motion-cuts-v2", rhythm, flash_events, blur_events, blacks, doubles
 
 
 def pipeline(current_source, directory, stop, deadline):
@@ -700,7 +738,7 @@ def pipeline(current_source, directory, stop, deadline):
         scdet_cuts, count = parse_detector(result.stdout, duration, stop, deadline)
         timings = Timings(scdet_seconds=round(time.monotonic() - began, 3))
         color.guard(stop, deadline)
-        detected, detector, rhythm, flash_events, blur_events, doubles = detect_more(
+        detected, detector, rhythm, flash_events, blur_events, blacks, doubles = detect_more(
             path, directory, deadline, timings, scdet_cuts, duration
         )
         cuts = merged_cuts(scdet_cuts, detected, duration)
@@ -753,6 +791,7 @@ def pipeline(current_source, directory, stop, deadline):
             flashes=flash_events,
             blurs=blur_events,
             double_cut_timestamps=doubles,
+            blacks=blacks,
         )
     except TimeoutError:
         raise engine.RetrievalFailure(
