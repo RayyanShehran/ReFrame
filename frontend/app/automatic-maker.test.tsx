@@ -364,3 +364,35 @@ it("shows the project limit beside Generate and opens Saved videos from there", 
   expect(document.querySelector(".project-switcher")).toHaveAttribute("open");
   expect(screen.getByText("Saved videos")).toHaveFocus();
 });
+
+it.each([[false, "smooth"], [true, "auto"]])("brings the progress and then the video into view once each, only after Generate (reduced motion: %s)", async (reduced, behavior) => {
+  window.history.replaceState(null, "", `/?project=${pid}`);
+  const scrolls: string[] = [];
+  Element.prototype.scrollIntoView = function (options) { scrolls.push(`${this.className.split(" ")[0]} ${(options as ScrollIntoViewOptions).behavior}`); };
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduce") }));
+  let state = { status: "ready", stage: "Rendering", revision: 3, output_id: "first-output" as string | null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith("/clips")) return ok(library(2));
+    if (url.endsWith("/render")) return ok({ output: { output_id: "first-output" } });
+    if (url.endsWith("/generation")) {
+      if (init.method === "POST") state = { status: "running", stage: "Reading reference", revision: 4, output_id: null };
+      return ok({ project_id: pid, ...state, options: null, notices: [], failure_code: null, message: null });
+    }
+    if (url.endsWith(pid)) return ok(beach);
+    return ok([]);
+  }));
+  try {
+    render(<AutomaticMaker />);
+    await screen.findByLabelText("Generated video");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate again" })).toBeEnabled());
+    expect(scrolls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Generate again" }));
+    await screen.findByRole("status", { name: "Generation progress" });
+    await waitFor(() => expect(scrolls).toEqual([`progress-panel ${behavior}`]));
+    state = { ...state, stage: "Rendering" };
+    await waitFor(() => expect(screen.getByText("Rendering")).toHaveAttribute("aria-current", "step"), { timeout: 4000 });
+    expect(scrolls).toHaveLength(1);
+    state = { ...state, status: "ready", output_id: "second-output" };
+    await waitFor(() => expect(scrolls).toEqual([`progress-panel ${behavior}`, `automatic-result ${behavior}`]), { timeout: 4000 });
+  } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
+}, 15000);

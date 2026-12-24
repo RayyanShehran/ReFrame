@@ -65,6 +65,8 @@ export function AutomaticMaker() {
   const [pageError, setPageError] = useState(""), [atLimit, setAtLimit] = useState(false);
   const [deleting, setDeleting] = useState<SavedProject | null>(null), [removing, setRemoving] = useState(false), [deleteError, setDeleteError] = useState("");
   const menu = useRef<HTMLDetailsElement>(null), errorNode = useRef<HTMLDivElement>(null);
+  // What to bring into view next after Generate: the progress, then its result or failure. Each once.
+  const follow = useRef<"progress" | "outcome" | null>(null), progressNode = useRef<HTMLElement>(null), resultNode = useRef<HTMLElement>(null), statusNode = useRef<HTMLElement>(null);
   const items = useRef<Item[]>([]), action = useRef<AbortController | null>(null), currentId = useRef<string | null>(null);
   const urls = useRef(new Set<string>());
   const generation = useMediaOperation(projectId ?? "", "generation", parse, 1200);
@@ -91,7 +93,7 @@ export function AutomaticMaker() {
       try { await request(`/${encodeURIComponent(old)}/generation/cancel`, AbortSignal.timeout(10000), {}); }
       catch { setPageError("Could not confirm cancellation. Retry before switching projects."); return; }
     }
-    currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
+    follow.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
     for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]);
     if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
     if (!id) { setLink(""); setAudio("reference"); setCaptionMode("reference"); setKind("reference"); setSongFile(null); return; }
@@ -153,6 +155,15 @@ export function AutomaticMaker() {
     }, 500);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [previewUrl]);
+  useEffect(() => {
+    if (!follow.current) return;
+    const running = operation?.status === "running";
+    if (running && follow.current === "outcome") return;
+    const node = running ? progressNode.current : operation?.status === "failed" ? statusNode.current : operation?.output_id === outputId ? resultNode.current : null;
+    if (!node) return;
+    follow.current = running ? "outcome" : null;
+    node.scrollIntoView?.({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [operation?.revision, operation?.status, operation?.output_id, outputId]);
   // Beside the button that was pressed; only scrolls when a recovery button elsewhere was used.
   useEffect(() => { if (error) errorNode.current?.scrollIntoView?.({ block: "nearest" }); }, [error]);
   const shownPreview = preview && preview.url === previewUrl ? preview : null;
@@ -167,6 +178,7 @@ export function AutomaticMaker() {
       if (song) captions = captions === "off" ? "off" : "output_audio";
       if (!await saveClips(id!, controller)) return;
       await request(`/${id}/generation`, controller.signal, { expected_revision: operation?.revision ?? 0, audio: audioMode, captions, allow_reused_ranges: allowReuse, replace_customized: replace, matching_mode: matchingMode, accept_partial_captions: partial, replace_verified_captions: replaceVerified });
+      follow.current = "progress";
       generation.refresh(); setNeedsReplace(false); setReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
     } catch (cause) { if (!controller.signal.aborted) { setError(cause instanceof Error ? cause.message : "Generation failed."); if (cause instanceof Error && "code" in cause && cause.code === "generation_replace_required") setNeedsReplace(true); } }
     finally { if (action.current === controller) { action.current = null; setBusy(false); } }
@@ -246,7 +258,7 @@ export function AutomaticMaker() {
       </li>)}</ul></details>}
       actions={customize ? <><Button variant="ghost" onClick={() => setCustomize(false)}>Close Customize</Button><div className="header-action-slot" ref={setActionTarget} /></> : <button onClick={() => void open(null)}>New video</button>} />
     <div className="page-title"><h1>{projectId ? projectName : "New video"}</h1><p>{song ? "Your song’s beats set the cuts and the song is the audio. Generate makes the video; Customize trims the song and changes the cuts or subtitles." : projectId ? "Change your clips or choices, then generate again." : "Paste a TikTok reference, add your clips, then generate."}</p></div>
-    {showResult && <section className="automatic-result" aria-label="Your video"><h2>Your video</h2>
+    {showResult && <section ref={resultNode} className="automatic-result" aria-label="Your video"><h2>Your video</h2>
       {operation?.status !== "ready" && <p className="hint">Your previous video stays available until a replacement succeeds.</p>}
       <video controls playsInline preload="metadata" src={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/video`} aria-label="Generated video" />
       <div className="generate-controls">{confirmations}</div>
@@ -254,13 +266,13 @@ export function AutomaticMaker() {
       {generateError}
       {!!operation?.notices.length && <details className="result-notices"><summary>About this result</summary><ul>{Array.from(new Set(operation.notices)).map(note => <li key={note}>{note}</li>)}</ul></details>}
     </section>}
-    {operation?.status === "running" && <section className="progress-panel" role="status" aria-label="Generation progress">
+    {operation?.status === "running" && <section ref={progressNode} className="progress-panel" role="status" aria-label="Generation progress">
       <h2>Generating your video</h2>
       {((song ? SONG_STAGES : STAGES) as readonly string[]).includes(operation.stage ?? "") ? <ProgressSteps aria-label="Generation stages" steps={song ? SONG_STAGES : STAGES} current={operation.stage!} /> : <p>{operation.stage}</p>}
       <Button onClick={() => void generation.start({}, "/cancel")}>Cancel</Button>
     </section>}
     {/* One danger banner, with every recovery path for the failure grouped beneath it. */}
-    {(failureMessage || visualRecovery || captionRecovery || setupDetails) && <section className="status-panel">
+    {(failureMessage || visualRecovery || captionRecovery || setupDetails) && <section ref={statusNode} className="status-panel">
       {failureMessage && <Banner tone="danger" role="alert">{failureMessage}</Banner>}
       {(visualRecovery || captionRecovery || setupDetails) && <div className="recovery" role="group" aria-label="Recovery options">{visualRecovery}{captionRecovery}{setupDetails}</div>}
     </section>}
