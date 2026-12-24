@@ -442,7 +442,7 @@ user [re-analyses](#existing-projects-re-analyse).
   448), and cuts just outside the frames searched (xy 345 and 566). xy's 566 now leaves a slot of 4
   frames before the corrected cut at 570.
 - One hidden cut is still missed: B 537, between two similar pictures. Color frames find it, but they
-  need a second decode of 1-8 s, and third is over the 80 MB limit for one, so gray is used.
+  need a second decode of 1-8 s, and third and xy are over its 80 MB limit, so gray is used.
 - A strong brightening of one shot counts as a leak too. In fk90 this removes a false cut at 328.
 - Leaks that only tint the picture, or brighten part of it, are not recognized.
 
