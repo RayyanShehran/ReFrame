@@ -18,7 +18,7 @@ type Entry = { valid: boolean; message: string | null; match: { key: string; cli
 type Operation = MediaOperation & { settings: Settings; entries: Entry[]; completed: number; total: number };
 type Slot = SlotBlack & { id: string; clip_id: string | null; source_start_frame: number; source_end_frame: number; reference_start_frame: number | null; reference_end_frame: number | null };
 export type PreviewChoice = { key: string; name: string; clipId: string; slotId?: string; start: number; end: number; middle?: number; version?: string };
-export type GradingState = { revision: number; mode: ColorMode; ready: boolean; dirty: boolean; busy: boolean; sequenceReady: boolean; choices: PreviewChoice[]; sequenceRevision: number | null; version?: string; rematch?: SlotUpdate };
+export type GradingState = { revision: number; mode: ColorMode; ready: boolean; dirty: boolean; busy: boolean; sequenceReady: boolean; choices: PreviewChoice[]; sequenceRevision: number | null; version?: string; content?: string; rematch?: SlotUpdate };
 export const initialGrading: GradingState = { revision: 0, mode: "basic", ready: false, dirty: false, busy: false, sequenceReady: false, choices: [], sequenceRevision: null };
 const refinements = [
   ["shadows", "Shadow tone", -.1, .1], ["midtones", "Midtone tone", -.1, .1], ["highlights", "Highlight tone", -.1, .1],
@@ -26,6 +26,11 @@ const refinements = [
   ["highlight_red", "Highlight red / cyan", -.08, .08], ["highlight_blue", "Highlight blue / yellow", -.08, .08],
   ["saturation", "Chroma refinement", .8, 1.2],
 ] as const;
+/** The saved colors, without those of slots outside `ids` when given: a removed slot takes its own along. */
+export function colorContent(s: Pick<Settings, "mode" | "controls" | "shot_slots">, ids?: string[]) {
+  const own = (id: string) => !ids || ids.includes(id);
+  return JSON.stringify({ mode: s.mode, controls: Object.fromEntries(Object.entries(s.controls).filter(([key]) => !key.startsWith("slot:") || own(key.slice(5))).sort(([a], [b]) => a < b ? -1 : 1)), shot_slots: s.shot_slots.filter(own).sort() });
+}
 function parse(data: unknown): Operation {
   const o = data as Operation, s = o?.settings;
   if (!o || !["idle", "running", "ready", "failed"].includes(o.status) || !s || s.schema_version !== 1 || !Object.hasOwn(colorModes, s.mode) || !Number.isSafeInteger(s.revision) || s.revision < 0 || !Array.isArray(s.shot_slots) || s.shot_slots.length > 60 || !s.controls || !Array.isArray(o.entries) || o.entries.length > 70) throw new Error("Invalid color match response.");
@@ -60,8 +65,8 @@ export function GradingControls({ projectId, sourceKey, analysesReady, sequence,
     ...slots.filter(s => s.clip_id).map((s, i) => ({ key: `slot:${s.id}`, name: `Slot ${i + 1} · ${clips.find(c => c.id === s.clip_id)?.name ?? "footage"}`, clipId: s.clip_id!, slotId: s.id, start: s.source_start_frame / 30, end: s.source_end_frame / 30, ...(s.black_in || s.black_out ? { middle: (s.source_start_frame + slotBlack(s, s.source_end_frame - s.source_start_frame).middle) / 30 } : {}) }))];
   for (const c of choices) { const route = c.slotId && saved?.shot_slots.includes(c.slotId) ? c.key : `clip:${c.clipId}`; const e = operation?.entries.find(e => e.match.key === route); c.version = `${e?.valid}:${e?.match.prepared_at}:${clips.find(clip => clip.id === c.clipId)?.sha256}`; }
   const version = JSON.stringify(operation?.entries.map(e => [e.match.key, e.match.prepared_at, e.valid]));
-  const choicesKey = JSON.stringify(choices);
-  useEffect(() => { onState({ revision: saved?.revision ?? 0, mode: saved?.mode ?? "basic", ready, dirty, busy, sequenceReady, choices: JSON.parse(choicesKey), sequenceRevision: sequence.revision, version, ...(movedKey === "[]" ? {} : { rematch: { slots: (JSON.parse(movedKey) as { number: number }[]).map(s => s.number), error: matchError, run: rematch } }) }); }, [onState, movedKey, matchError, rematch, saved?.revision, saved?.mode, ready, dirty, busy, sequenceReady, choicesKey, sequence.revision, version]);
+  const choicesKey = JSON.stringify(choices), content = saved && colorContent(saved);
+  useEffect(() => { onState({ revision: saved?.revision ?? 0, mode: saved?.mode ?? "basic", ready, dirty, busy, sequenceReady, choices: JSON.parse(choicesKey), sequenceRevision: sequence.revision, version, content, ...(movedKey === "[]" ? {} : { rematch: { slots: (JSON.parse(movedKey) as { number: number }[]).map(s => s.number), error: matchError, run: rematch } }) }); }, [onState, movedKey, matchError, rematch, saved?.revision, saved?.mode, ready, dirty, busy, sequenceReady, choicesKey, sequence.revision, version, content]);
   useEffect(() => { if (saved && !initialized.current) { initialized.current = true; setDraft(saved); } }, [saved]);
   useEffect(() => {
     const controller = new AbortController();

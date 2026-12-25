@@ -1,6 +1,6 @@
 "use client";
 
-import { colorModes, type GradingState } from "./grading-controls";
+import { colorContent, colorModes, type GradingState } from "./grading-controls";
 import { MediaOperation, useMediaOperation } from "./use-media-operation";
 import { useEffect, useState } from "react";
 import { WorkspaceSurface, sections, useWorkspaceNavigation, type Section } from "./guided-workspace";
@@ -12,7 +12,7 @@ import { FramingState, editable, formatLabels, type Choices } from "./framing-co
 import { fontLabel, validFont, type FontBinding } from "./caption-style-controls";
 import { Badge, Banner, Details } from "./ui";
 
-type Spec = { grading?: { settings: { mode: keyof typeof colorModes; revision: number } } | null; recipe_revision: number; edit_plan?: { revision: number } | null; sequence?: { revision: number; slots?: { id: string }[] } | null; audio?: { revision: number; mode: keyof typeof audioModeLabels }; captions?: { revision: number; enabled: boolean; font_binding?: FontBinding; style?: { font_origin?: string } }; framing?: { revision: number; format: keyof typeof formatLabels } & Partial<Choices>; camera_motion?: { revision: number; enabled: boolean } | null };
+type Spec = { grading?: { settings: { mode: keyof typeof colorModes; revision: number } & Partial<Parameters<typeof colorContent>[0]> } | null; recipe_revision: number; edit_plan?: { revision: number } | null; sequence?: { revision: number; slots?: { id: string }[] } | null; audio?: { revision: number; mode: keyof typeof audioModeLabels }; captions?: { revision: number; enabled: boolean; font_binding?: FontBinding; style?: { font_origin?: string } }; framing?: { revision: number; format: keyof typeof formatLabels } & Partial<Choices>; camera_motion?: { revision: number; enabled: boolean } | null };
 type Output = { output_id: string; spec: Spec; width: number; height: number; duration_seconds: number; size_bytes: number; font_warnings?: string[] };
 type Operation = MediaOperation & { output: Output | null; spec: Spec | null; outdated: boolean };
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -110,7 +110,8 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const actionSection = blockers[0]?.section ?? "export";
   const actionLabel = blockers[0]?.message ?? (running || starting ? "View rendering progress" : current ? "Play or download your video" : "Review settings and render");
   useEffect(() => { next?.({ section: actionSection, label: actionLabel }); }, [next, actionSection, actionLabel]);
-  // Moved slots give captions and framing a new revision too, so those are named only when their content differs.
+  // Moved slots give captions, framing and color a new revision too, so those are named only when their content differs.
+  const keptSlots = (output?.spec.sequence?.slots ?? []).map(s => s.id).filter(id => sequenceState.slots?.some(s => s.id === id));
   const captionsChanged = () => {
     const track = output?.spec.captions;
     return track && captionState.content ? captionContent(track as Track) !== captionState.content : true;
@@ -118,12 +119,16 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const framingChanged = () => {
     if (!output?.spec.framing || !framingState.saved) return true;
     const { slots: before = {}, ...was } = editable(output.spec.framing as Choices), { slots: after = {}, ...now } = editable(framingState.saved);
-    const ids = (output.spec.sequence?.slots ?? []).map(s => s.id).filter(id => sequenceState.slots?.some(s => s.id === id));
-    return JSON.stringify([was, ids.map(id => before[id])]) !== JSON.stringify([now, ids.map(id => after[id])]);
+    return JSON.stringify([was, keptSlots.map(id => before[id])]) !== JSON.stringify([now, keptSlots.map(id => after[id])]);
+  };
+  const colorChanged = () => {
+    const settings = output?.spec.grading?.settings;
+    if (!settings?.controls || !settings.shot_slots || !grading?.content) return true;
+    return colorContent({ mode: settings.mode, controls: settings.controls, shot_slots: settings.shot_slots }, keptSlots) !== colorContent(JSON.parse(grading.content), keptSlots);
   };
   const changed = output ? [
     output.spec.sequence && sequenceState.revision !== null && output.spec.sequence.revision !== sequenceState.revision && "slots",
-    grading && (output.spec.grading?.settings.revision ?? 0) !== grading.revision && "color",
+    grading && (output.spec.grading?.settings.revision ?? 0) !== grading.revision && colorChanged() && "color",
     output.spec.recipe_revision !== revision && revision !== null && "color recipe",
     (output.spec.audio?.revision ?? 0) !== audioState.revision && audioState.revision !== null && "audio",
     (output.spec.captions?.revision ?? 0) !== captionState.revision && captionState.revision !== null && captionsChanged() && "captions",
