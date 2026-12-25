@@ -19,7 +19,7 @@ const SONG_STAGES = ["Finding the beats", "Choosing your clips", "Reading lyrics
 
 type Options = { audio: "reference" | "original" | "mix" | "mute"; captions: "reference" | "output_audio" | "off"; allow_reused_ranges: boolean; matching_mode?: "subject_aware" | "measurements" };
 type Generation = MediaOperation & { project_id: string; revision: number; operation_id: string | null; stage: string | null; output_id: string | null; notices: string[]; options: Options | null; caption_review?: CaptionReview | null };
-type Item = { id: string; file: File; url: string; status: "pending" | "uploading" | "succeeded" | "failed"; progress: number; error: string };
+type Item = { id: string; file: File; url: string; status: "pending" | "uploading" | "failed"; progress: number; error: string };
 type SavedProject = { id: string; name: string; kind?: "reference" | "song"; reference: { canonical_url: string } | null; status?: "active" | "deleting"; created_at?: string };
 function parse(value: unknown): Generation {
   const g = value as Generation;
@@ -74,6 +74,11 @@ export function AutomaticMaker() {
   const running = busy || operation?.status === "running";
   function update(value: Item[]) { items.current = value; setQueue(value); }
   function mark(id: string, values: Partial<Item>) { update(items.current.map(item => item.id === id ? { ...item, ...values } : item)); }
+  /** Take a file off the queue: the user removed it, or it is saved and now listed with the saved clips. */
+  function drop(item: Item) {
+    if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); }
+    update(items.current.filter(value => value.id !== item.id));
+  }
   function files(selected: File[]) {
     if (running) return;
     let count = library?.clips.length ?? 0, bytes = library?.total_bytes ?? 0;
@@ -191,7 +196,7 @@ export function AutomaticMaker() {
       const rejected = footageRejection(item.file, retained.clips.length, retained.total_bytes);
       if (rejected) { mark(item.id, { status: "failed", error: rejected }); continue; }
       mark(item.id, { status: "uploading", progress: 0 });
-      try { retained = await upload(id, item.file, controller.signal, value => mark(item.id, { progress: value })); if (controller.signal.aborted) return false; mark(item.id, { status: "succeeded", progress: 100 }); setLibrary(retained); }
+      try { retained = await upload(id, item.file, controller.signal, value => mark(item.id, { progress: value })); if (controller.signal.aborted) return false; drop(item); setLibrary(retained); }
       catch (cause) { if (controller.signal.aborted) return false; mark(item.id, { status: "failed", error: cause instanceof Error ? cause.message : "Upload failed." }); }
     }
     if (controller.signal.aborted || currentId.current !== id) return false;
@@ -299,7 +304,7 @@ export function AutomaticMaker() {
             <span>{item.file.name}<small>{item.status}{item.status === "uploading" ? ` · ${item.progress}% uploaded` : ""}</small></span>
             {item.error && <p role="alert">{item.error}</p>}
             {item.status === "failed" && <button disabled={!!running} onClick={() => mark(item.id, { status: "pending", error: "" })}>Retry {item.file.name}</button>}
-            {item.status !== "succeeded" && <button disabled={!!running} onClick={() => { if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); } update(items.current.filter(value => value.id !== item.id)); }}>Remove {item.file.name}</button>}
+            <button disabled={!!running} onClick={() => drop(item)}>Remove {item.file.name}</button>
           </li>)}
           {library?.clips.map(clip => <li key={clip.id} className="saved-clip"><span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
           <li className="clip-add"><span className="clip-add-title">Add clips</span><FootagePicker actionLabel={generateLabel} label="Choose your clips" disabled={!!running} onFilesSelected={files} /></li></ul>
