@@ -2,6 +2,19 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Smaller editor problems — 2026-12-25
+
+- A slot that starts or ends in [plain black](TRANSITIONS.md#in-the-editor) says so and for how long.
+  Its range preview and still previews are black where the render is black.
+- An uploaded clip is listed once. Only the list was wrong: the saved projects held no clip twice.
+- The result page of a song without a clear beat says that the cuts follow a fixed grid.
+- Export says "Loading your last export…" until it knows whether there is one. After Re-analyse it
+  names the slots, and captions, framing or color only when their content differs.
+- Inter Tight loads again, from the app itself, in development and production.
+- Reloading in Customize stays in Customize, on the same project and section.
+
+No render, analysis or schema change.
+
 ## Captions over wide clips keep the reference size — 2026-12-25
 
 Detected captions were multiplied by the picture's share of the frame height, so a wide clip in a

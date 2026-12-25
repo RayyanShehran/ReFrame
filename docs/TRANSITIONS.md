@@ -361,6 +361,13 @@ slots as before, until the user [re-analyses](#existing-projects-re-analyse).
 - Black joined by 1-2 other frames counts as one. A video that is all black keeps its slots.
 - At least 3 frames of a slot stay visible. Saving in the editor keeps the black by slot ID.
 - Slots without black serialize exactly as before.
+
+### In the editor
+
+The slot says "Starts in black for X s" or "Ends in black for X s". Playing its range goes black at
+the same frame, to within about one frame of playback; moving the player by hand shows the footage
+underneath. A still preview of a black moment is black with a note, and preview choices start in
+the middle of the visible footage.
 - Footage matching, the slot's own color match and the reference frame in the preview use only the
   visible part of the reference range. Own color matches made before stay valid.
 

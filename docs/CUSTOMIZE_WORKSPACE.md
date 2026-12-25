@@ -23,6 +23,15 @@ Editors stay mounted while categories are hidden; portals place the existing out
 
 Desktop (1440px) has navigation, monitor/strip and a separately scrolling inspector. At 768px, navigation becomes a category picker with full-width playback and editor. At 390px, secondary copy collapses, the player is compact, controls remain in document flow, and only the sequence/cue lists scroll internally. Media retains actual colors and aspect ratio. No hover-only operation, fake CSS grade or live crop preview.
 
+## Address, reload and Back
+
+The address holds the project and, while Customize is open, its section:
+`?project=<id>&edit=<section>`. A reload opens the same section. Unsaved edits are not kept over a
+reload. Opening Customize adds a step to the browser history, so Back closes it and Forward opens it
+again with its drafts; changing section replaces the address and adds no step. An unknown section
+shows the result page, a section this kind of project does not have opens Cuts, and a deleted
+project gives a clean start with a message.
+
 ## Browser verification
 
 One workflow used a disposable **copy** of the existing persisted three-cut generated fixture, served on ports 3001/8001. Neither user project was used for browser editing. The browser file-chooser event timed out; a second 3-second generated MP4 was therefore uploaded through the normal **isolated** API before the source-replacement walkthrough. This is not browser upload verification.
