@@ -385,6 +385,16 @@ def measure(raw, stop=None, deadline=None):
     )
 
 
+# BT.601 only as measured in real TikToks (docs/COLOR_TRANSFER.md): these spaces with these tags.
+BT601_SPACES = ("bt470bg", "smpte170m")
+BT601_TAGS = {
+    "color_primaries": "bt470bg",
+    "color_transfer": "smpte170m",
+    "color_range": "tv",
+    "pix_fmt": "yuv420p",
+}
+
+
 def inspect_colors(stream):
     supported = {
         "color_primaries": {"bt709"},
@@ -392,6 +402,10 @@ def inspect_colors(stream):
         "color_space": {"bt709", "gbr"},
         "color_range": {"tv", "pc"},
     }
+    if stream.get("color_space") in BT601_SPACES and all(
+        stream.get(key) == value for key, value in BT601_TAGS.items()
+    ):
+        supported = {key: {stream[key]} for key in supported}
     tags, warnings = {}, []
     for key, allowed in supported.items():
         value = stream.get(key)
@@ -400,8 +414,8 @@ def inspect_colors(stream):
         elif not isinstance(value, str) or value not in allowed:
             raise engine.RetrievalFailure(
                 "unsupported_color",
-                "This version supports ordinary BT.709/sRGB SDR only; "
-                "HDR/wide-gamut or other tagged color spaces are unsupported.",
+                "This video is HDR, wide color or in another color format that ReFrame can't "
+                "use yet. Use a standard (SDR) version of it.",
             )
         else:
             tags[key] = value
@@ -432,6 +446,22 @@ def inspect_colors(stream):
             "Ordinary SDR encoded RGB; missing YCbCr matrix assumed "
             "BT.709, missing range assumed limited"
         ),
+    )
+
+
+def matrix(metadata):
+    """FFmpeg's name for the rule that turns this video's stored numbers into colors."""
+    return "bt601" if metadata.color_space in BT601_SPACES else "bt709"
+
+
+def to_bt709(metadata):
+    """Filters to append to 8-bit BT.601 pictures so that every later step sees BT.709.
+
+    colormatrix, because converting in scale darkens the whole picture by 1-2 of 255."""
+    if matrix(metadata) == "bt709":
+        return ""
+    return (
+        ",colormatrix=bt601:bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709"
     )
 
 
@@ -526,7 +556,7 @@ def pipeline(current_source, directory, stop, deadline, *, component=None):
         filters = (
             f"setpts=PTS-STARTPTS-{duration / 24:.12f}/TB,"
             f"fps={12 / duration:.12f}:start_time=0:round=near:eof_action=pass,"
-            "scale=96:96:flags=area:in_color_matrix=bt709:"
+            f"scale=96:96:flags=area:in_color_matrix={matrix(metadata)}:"
             f"in_range={'full' if metadata.color_range == 'pc' else 'limited'},format=rgb24"
         )
         frames = engine.run_command(
