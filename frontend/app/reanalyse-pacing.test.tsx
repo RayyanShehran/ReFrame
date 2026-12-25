@@ -29,7 +29,9 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(2100); });
 async function confirm() {
-  fireEvent.click(await screen.findByRole("button", { name: "Re-analyse" }));
+  // Disabled until the first status answer.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Re-analyse" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Re-analyse" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm re-analysis" }));
   await screen.findByText(/Your current slots stay in use/);
 }
