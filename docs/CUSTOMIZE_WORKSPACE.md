@@ -32,6 +32,14 @@ again with its drafts; changing section replaces the address and adds no step. A
 shows the result page, a section this kind of project does not have opens Cuts, and a deleted
 project gives a clean start with a message.
 
+## The newest video
+
+The result page and Customize show the same video: the one `GET /render` names. The result page
+reads it when a project opens, when Generate ends and when a render in Customize starts, ends or
+fails, and it follows a running render to its end, also after Customize is closed or the page is
+reloaded. Generate's own record is not used for this: it keeps naming the video it made, whose file
+a later render replaces. A failed render leaves the last good video in place.
+
 ## Browser verification
 
 One workflow used a disposable **copy** of the existing persisted three-cut generated fixture, served on ports 3001/8001. Neither user project was used for browser editing. The browser file-chooser event timed out; a second 3-second generated MP4 was therefore uploaded through the normal **isolated** API before the source-replacement walkthrough. This is not browser upload verification.

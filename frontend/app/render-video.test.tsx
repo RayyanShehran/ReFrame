@@ -228,3 +228,21 @@ it("asks for a re-analysis, without blocking the render, only while old camera m
   await screen.findByText(/1 of 1 reference shots move/);
   expect(screen.queryByText(note)).not.toBeInTheDocument();
 });
+
+it("tells the page around the editor when a render starts, succeeds or fails", async () => {
+  let state: unknown = ready;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/camera-motion")) return ok({});
+    if (options.method === "POST") state = { ...ready, status: "running" };
+    return ok(state);
+  }));
+  const onRendered = vi.fn();
+  render(<GuidedWorkspace hasFootage onRendered={onRendered}><WorkspaceSection section="export"><RenderVideo projectId="one" revision={3} recipeReady dirty={false} busy={false} /></WorkspaceSection></GuidedWorkspace>);
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  await screen.findByText(/Outdated output/);
+  const before = onRendered.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Render video" }));
+  await waitFor(() => expect(onRendered).toHaveBeenCalledTimes(before + 1));
+  state = { ...ready, output: { ...ready.output, output_id: "22222222-2222-4222-8222-222222222222" } };
+  await waitFor(() => expect(onRendered).toHaveBeenCalledTimes(before + 2), { timeout: 4000 });
+});

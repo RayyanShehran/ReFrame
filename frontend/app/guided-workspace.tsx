@@ -25,7 +25,7 @@ const icons: Record<Section, string> = {
 type Report = { section: Section; state: "Needs input" | "Ready" | "Working" | "Needs attention"; message?: string; dirty?: boolean };
 type Action = { section: Section; label: string; focusId?: string };
 type Selection = { kind: "slot" | "cue" | "clip"; id: string; label: string; time: number };
-const Context = createContext<null | { unsaved: string[]; selection: Selection | null; select: (value: Selection) => void; preview: HTMLDivElement | null; strip: HTMLDivElement | null; footer: HTMLDivElement | null; active: Section; open: (section: Section, focusId?: string) => void; report: (key: string, value: Report | null) => void; next: (value: Action | null) => void }>(null);
+const Context = createContext<null | { rendered?: () => void; unsaved: string[]; selection: Selection | null; select: (value: Selection) => void; preview: HTMLDivElement | null; strip: HTMLDivElement | null; footer: HTMLDivElement | null; active: Section; open: (section: Section, focusId?: string) => void; report: (key: string, value: Report | null) => void; next: (value: Action | null) => void }>(null);
 export function useWorkspaceNavigation() { return useContext(Context); }
 export function useWorkspaceReport(key: string, section: Section, state: Report["state"], message?: string, dirty = false) {
   const report = useContext(Context)?.report;
@@ -47,7 +47,7 @@ export function WorkspaceSurface({ name, children }: { name: "preview" | "strip"
 }
 /** The Customize editor: section rail, stage (preview and slot strip) and inspector. Inside the
  * automatic maker it also fills two header slots: a Working badge and a "Render video" shortcut. */
-export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song = false, headerStatusTarget = null, headerActionTarget = null, onSection, children }: { hasFootage: boolean; footageUnavailable?: boolean; song?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; onSection?: (section: Section) => void; children: ReactNode }) {
+export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song = false, headerStatusTarget = null, headerActionTarget = null, onSection, onRendered, children }: { onRendered?: () => void; hasFootage: boolean; footageUnavailable?: boolean; song?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; onSection?: (section: Section) => void; children: ReactNode }) {
   // A song project has no reference: its first section holds the song, and Color does not apply.
   const shown = Object.entries(song ? { ...sections, reference: "Song", captions: "Subtitles" } : sections).filter(([key]) => !song || key !== "style") as [Section, string][];
   const label = (section: Section) => song && section === "reference" ? "Song" : song && section === "captions" ? "Subtitles" : sections[section];
@@ -99,7 +99,7 @@ export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song =
   const working = Object.entries(reports).filter(([, value]) => value.state === "Working");
   const unsaved = shown.filter(([key]) => Object.values(reports).some(value => value.dirty && value.section === key)).map(([, name]) => name);
   const activeDirty = Object.values(reports).some(value => value.dirty && value.section === active);
-  return <Context.Provider value={{ unsaved, active, open, report, next: setAction, selection, select, preview, strip, footer }}>
+  return <Context.Provider value={{ rendered: onRendered, unsaved, active, open, report, next: setAction, selection, select, preview, strip, footer }}>
     {headerStatusTarget && !!working.length && createPortal(<Badge state="working" />, headerStatusTarget)}
     {/* Hidden on Export, where the section's own "Render video" button starts the render. */}
     {headerActionTarget && active !== "export" && createPortal(<Button variant="primary" className="editor-render" onClick={() => open("export")}>Render video</Button>, headerActionTarget)}
