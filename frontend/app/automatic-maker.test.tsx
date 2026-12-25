@@ -424,6 +424,8 @@ it("lists an uploaded clip once, and two clips that share a name as two", async 
   expect(screen.getAllByText("clip.mp4")).toHaveLength(2);
   expect(screen.getAllByText("saved")).toHaveLength(2);
   expect(screen.getByText(/^2 of 10/)).toBeInTheDocument();
+  // Their pictures are what tells the two apart.
+  expect(screen.getAllByLabelText("Thumbnail: clip.mp4")).toHaveLength(2);
 });
 
 it("says on a song's result when no clear beat was found and the cuts follow a fixed grid", async () => {

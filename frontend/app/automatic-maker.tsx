@@ -59,6 +59,8 @@ export function AutomaticMaker() {
   const [projectId, setProjectId] = useState<string | null>(null), [projects, setProjects] = useState<SavedProject[]>([]);
   const [link, setLink] = useState(""), [audio, setAudio] = useState<Options["audio"]>("reference"), [captionMode, setCaptionMode] = useState<Options["captions"]>("reference");
   const [library, setLibrary] = useState<Library | null>(null), [queue, setQueue] = useState<Item[]>([]);
+  // Local pictures of the clips uploaded on this page, by saved clip id.
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [customize, setCustomize] = useState(false);
   const [allowReuse, setAllowReuse] = useState(false), [replace, setReplace] = useState(false), [needsReplace, setNeedsReplace] = useState(false);
   const [customizeMounted, setCustomizeMounted] = useState(false), [acceptPartial, setAcceptPartial] = useState(false);
@@ -90,11 +92,6 @@ export function AutomaticMaker() {
   }
   function update(value: Item[]) { items.current = value; setQueue(value); }
   function mark(id: string, values: Partial<Item>) { update(items.current.map(item => item.id === id ? { ...item, ...values } : item)); }
-  /** Take a file off the queue: the user removed it, or it is saved and now listed with the saved clips. */
-  function drop(item: Item) {
-    if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); }
-    update(items.current.filter(value => value.id !== item.id));
-  }
   function files(selected: File[]) {
     if (running) return;
     let count = library?.clips.length ?? 0, bytes = library?.total_bytes ?? 0;
@@ -115,7 +112,7 @@ export function AutomaticMaker() {
       catch { setPageError("Could not confirm cancellation. Retry before switching projects."); return; }
     }
     follow.current = null; section.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
-    for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]);
+    for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]); setThumbnails({});
     if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); url.searchParams.delete("edit"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
     if (!id) { setLink(""); setAudio("reference"); setCaptionMode("reference"); setKind("reference"); setSongFile(null); return; }
     try {
@@ -228,7 +225,11 @@ export function AutomaticMaker() {
       const rejected = footageRejection(item.file, retained.clips.length, retained.total_bytes);
       if (rejected) { mark(item.id, { status: "failed", error: rejected }); continue; }
       mark(item.id, { status: "uploading", progress: 0 });
-      try { retained = await upload(id, item.file, controller.signal, value => mark(item.id, { progress: value })); if (controller.signal.aborted) return false; drop(item); setLibrary(retained); }
+      const known = new Set(retained.clips.map(c => c.id));
+      try { retained = await upload(id, item.file, controller.signal, value => mark(item.id, { progress: value })); if (controller.signal.aborted) return false; 
+        // The saved clip replaces its queue entry and keeps its picture.
+        const clip = retained.clips.find(c => !known.has(c.id)); if (clip) setThumbnails(all => ({ ...all, [clip.id]: item.url }));
+        update(items.current.filter(value => value.id !== item.id)); setLibrary(retained); }
       catch (cause) { if (controller.signal.aborted) return false; mark(item.id, { status: "failed", error: cause instanceof Error ? cause.message : "Upload failed." }); }
     }
     if (controller.signal.aborted || currentId.current !== id) return false;
@@ -337,9 +338,9 @@ export function AutomaticMaker() {
             <span>{item.file.name}<small>{item.status}{item.status === "uploading" ? ` · ${item.progress}% uploaded` : ""}</small></span>
             {item.error && <p role="alert">{item.error}</p>}
             {item.status === "failed" && <button disabled={!!running} onClick={() => mark(item.id, { status: "pending", error: "" })}>Retry {item.file.name}</button>}
-            <button disabled={!!running} onClick={() => drop(item)}>Remove {item.file.name}</button>
+            <button disabled={!!running} onClick={() => { if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); } update(items.current.filter(value => value.id !== item.id)); }}>Remove {item.file.name}</button>
           </li>)}
-          {library?.clips.map(clip => <li key={clip.id} className="saved-clip"><span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
+          {library?.clips.map(clip => <li key={clip.id} className="saved-clip">{thumbnails[clip.id] && <video src={thumbnails[clip.id]} preload="metadata" muted aria-label={`Thumbnail: ${clip.name}`} />}<span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
           <li className="clip-add"><span className="clip-add-title">Add clips</span><FootagePicker actionLabel={generateLabel} label="Choose your clips" disabled={!!running} onFilesSelected={files} /></li></ul>
           <p className="hint">MP4 or MOV, up to 100 MiB each.{song ? "" : " You can add clips before the link."}</p>
         </li>
