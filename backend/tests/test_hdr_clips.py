@@ -140,3 +140,14 @@ def test_an_unreadable_clip_does_not_get_the_color_message(local):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(clips, "probe_file", REAL_PROBE)
         assert asyncio.run(generation.color_problems(pid)) is None
+
+
+def test_a_missing_clip_is_left_to_the_step_that_needs_it(local):
+    import generation
+
+    client, _, _ = local
+    pid = create(client)["id"]
+    files = {"file": ("clip.mp4", b"video", "video/mp4")}
+    assert client.post(f"/api/projects/{pid}/clips", files=files).status_code == 200
+    projects.media_path(pid, clip_library.records(pid)[0]["filename"]).unlink()
+    assert asyncio.run(generation.color_problems(pid)) is None

@@ -1148,8 +1148,8 @@ async def color_problems(project_id):
     It reads the files: clips saved before uploads were checked carry no color problem."""
     found = {"hdr": [], "other": []}
     for saved in (await projects.storage_call(clip_library.read, project_id)).clips:
-        path, clip = await projects.storage_call(clip_library.source, project_id, saved.id)
         try:
+            path, clip = await projects.storage_call(clip_library.source, project_id, saved.id)
             details = await clips.probe_file(path, path.suffix, clip.name, clip.metadata.size_bytes)
         except ReferenceError:
             continue  # The step that needs this clip says what is wrong with it.
