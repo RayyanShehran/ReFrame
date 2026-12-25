@@ -214,6 +214,7 @@ it("asks for a re-analysis, without blocking the render, only while old camera m
   const view = render(editor("old"));
   // Customize opens on Cuts: the note stands with the preview, which every section shows.
   expect(await screen.findByText(note)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Open Cuts" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Export" }));
   // In Export it stands once, beside the button, which still works.
   expect(screen.getByText(note)).toBeVisible();

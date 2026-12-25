@@ -82,7 +82,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const running = operation?.status === "running";
   const current = operation?.status === "ready" && !!output && !outdated && !!output.spec.edit_plan === cuts && !!output.spec.sequence === sequence;
   const navigation = useWorkspaceNavigation();
-  const oldMotion = !song && motion?.enabled && motion.outdated && <Banner tone="info" role="note">The camera motion was measured for older cuts. Press Re-analyse in Cuts to measure it again.{navigation && <> <button onClick={() => navigation.open("cuts")}>Open Cuts</button></>}</Banner>;
+  const oldMotion = !song && motion?.enabled && motion.outdated && <Banner tone="info" role="note">The camera motion was measured for older cuts. Press Re-analyse in Cuts to measure it again.{navigation && navigation.active !== "cuts" && <> <button onClick={() => navigation.open("cuts")}>Open Cuts</button></>}</Banner>;
   const next = navigation?.next, rendered = navigation?.rendered;
   // The page around the editor shows the newest video too.
   useEffect(() => { if (operation) rendered?.(); }, [rendered, operation?.status, output?.output_id]); // eslint-disable-line react-hooks/exhaustive-deps
