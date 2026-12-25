@@ -1173,7 +1173,7 @@ async def color_problems(project_id):
     them = "them" if len(hdr) + len(other) > 1 else "it"
     film = "turn HDR off in the phone's camera settings and film again, or " if hdr else ""
     return (
-        f"{' '.join(sentences)} Remove or replace {them} in Customize, under Footage. "
+        f"{' '.join(sentences)} Remove or replace {them} in Customize, under Media. "
         f"For a version that works, {film}export the clip as SDR."
     )
 

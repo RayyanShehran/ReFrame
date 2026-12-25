@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AutomaticMaker } from "./automatic-maker";
+import { sections } from "./guided-workspace";
 vi.mock("./workspace", () => ({ Workspace: ({ onDeleted, onRendered, generated }: { onDeleted?: (id: string) => void; onRendered?: () => void; generated?: number }) => <div data-testid="editor" data-generated={generated}>Advanced editor<button onClick={onRendered}>Report render</button><input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
 const pid = "11111111-1111-4111-8111-111111111111";
 const metadata = { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" };
@@ -607,5 +608,6 @@ it("names a saved HDR clip beside the clips and says how to fix it", async () =>
   render(<AutomaticMaker />);
   const warning = await within(screen.getByRole("region",{name:"Create video"})).findByRole("status",{name:"Clips ReFrame can’t use"});
   expect(warning).toHaveTextContent("“beach.mov” is HDR, and ReFrame can’t use HDR yet.");
-  expect(warning).toHaveTextContent("Customize, under Footage");
+  // The name on the editor's own rail, and an order that works in a full project.
+  expect(warning).toHaveTextContent(`Then remove this one in Customize, under ${sections.footage}, and add that version.`);
 });

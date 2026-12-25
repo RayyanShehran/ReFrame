@@ -111,7 +111,7 @@ def test_generate_names_every_saved_clip_it_cannot_use_and_keeps_them(local, mon
     message = failed_generation(client, pid, captions="off")
     assert "“beach.mp4” and “sunset.mp4” are HDR" in message
     assert "“lake.mp4” has wide color" in message and "first.mp4" not in message
-    assert "Remove or replace them" in message and "SDR" in message
+    assert "Remove or replace them in Customize, under Media." in message and "SDR" in message
     assert client.get(f"/api/projects/{pid}/reference-media").json()["status"] == "idle"
     assert clip_library.read(pid) == before
     assert all(clip.available for clip in before.clips)

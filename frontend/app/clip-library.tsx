@@ -52,7 +52,7 @@ export function ClipColorWarning({ clips }: { clips: SourceClip[] }) {
   return <Banner tone="warning" role="status" aria-label="Clips ReFrame can’t use">
     {!!hdr.length && `${join(hdr)} ${hdr.length > 1 ? "are" : "is"} HDR, and ReFrame can’t use HDR yet. `}
     {!!other.length && `${join(other)} ${other.length > 1 ? "have" : "has"} wide color or another color format that ReFrame can’t use yet. `}
-    To fix it, {!!hdr.length && "turn HDR off in your phone’s camera settings and film again, or "}export the clip as SDR. Then add that version and remove {many ? "these" : "this one"} in Customize, under Footage. Generate won’t run until you do.
+    To fix it, {!!hdr.length && "turn HDR off in your phone’s camera settings and film again, or "}export the clip as SDR. Then remove {many ? "these" : "this one"} in Customize, under Media, and add that version. Generate won’t run until you do.
   </Banner>;
 }
 export function ClipLibrary(props: LibraryProps) {
