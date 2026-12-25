@@ -26,6 +26,19 @@ once it exists.
   revision 0, as for the other settings. The setting is bound into the render specification, so a
   change marks earlier outputs outdated.
 
+## Re-analyse
+
+[Re-analyse](TRANSITIONS.md#existing-projects-re-analyse) can add, move or merge shots, and the
+curves belong to shots. So after the pacing it measures the motion again (at most 60 s more), also
+when motion is off, and saves both in one transaction. The curves are only written when they differ.
+Only Generate measures a project for the first time.
+
+Projects re-analysed before 2026-12-25 got new slots but kept the old curves. `GET camera-motion`
+answers `outdated: true` when the curves do not start exactly where the pacing's shots do. That is
+exact: pacing holds every cut the motion detector finds, moved by 2 frames at most, and `measure`
+splits a shot only at cuts further than that from its ends. While motion is on, Customize then says
+to press Re-analyse. The render is not blocked.
+
 ## Where detection runs
 
 Detection runs inside the generation worker as part of "Matching the look", after the sequence
