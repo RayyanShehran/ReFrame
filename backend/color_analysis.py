@@ -385,6 +385,7 @@ def measure(raw, stop=None, deadline=None):
     )
 
 
+HDR_SIDE_DATA = re.compile(r"mastering display|content light|dovi|dolby|hdr", re.I)
 # BT.601 only as measured in real TikToks (docs/COLOR_TRANSFER.md): these spaces with these tags.
 BT601_SPACES = ("bt470bg", "smpte170m")
 BT601_TAGS = {
@@ -422,14 +423,7 @@ def inspect_colors(stream):
     side_data = stream.get("side_data_list", [])
     if not isinstance(side_data, list) or any(not isinstance(item, dict) for item in side_data):
         raise engine.ToolOutputError
-    if any(
-        re.search(
-            r"mastering display|content light|dovi|dolby|hdr",
-            str(item.get("side_data_type", "")),
-            re.I,
-        )
-        for item in side_data
-    ):
+    if any(HDR_SIDE_DATA.search(str(item.get("side_data_type", ""))) for item in side_data):
         raise engine.RetrievalFailure(
             "unsupported_color", "HDR metadata is unsupported; no tone mapping is performed."
         )
@@ -447,6 +441,18 @@ def inspect_colors(stream):
             "BT.709, missing range assumed limited"
         ),
     )
+
+
+def color_problem(stream):
+    """Why a clip's colors cannot be used: "hdr", "other" (such as wide color), or None."""
+    try:
+        inspect_colors(stream)
+    except (engine.RetrievalFailure, engine.ToolOutputError):
+        hdr = stream.get("color_transfer") in {"smpte2084", "arib-std-b67"} or HDR_SIDE_DATA.search(
+            str(stream.get("side_data_list"))
+        )
+        return "hdr" if hdr else "other"
+    return None
 
 
 def matrix(metadata):
