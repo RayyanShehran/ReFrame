@@ -99,3 +99,9 @@ it("uses the saved selected clip route and marks rematched frames outdated", asy
     choices:[{...grading.choices[0], version: "replacement-fit"}]}} />);
   expect(screen.getByText(/Outdated preview/)).toBeVisible();
 });
+
+it("starts a partly black slot in the middle of the footage that shows", () => {
+  const grading = { revision: 1, mode: "original" as const, ready: true, dirty: false, busy: false, sequenceReady: true, sequenceRevision: 1, choices: [{ key: "slot:a", name: "Slot 1", clipId: "c", slotId: "a", start: 1, end: 2.2, middle: 1.2 }] };
+  render(<FramePreview {...props} grading={grading} />);
+  expect(screen.getByLabelText("Source time (seconds)")).toHaveValue(1.2);
+});

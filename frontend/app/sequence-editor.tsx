@@ -6,8 +6,9 @@ import { AssemblyReview, type Assignment } from "./assembly-review";
 import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./guided-workspace";
 import { Badge, Banner, Details } from "./ui";
 import type { PreviewChoice } from "./grading-controls";
+import { slotBlack, type SlotBlack } from "./slot-black";
 
-type Slot = Assignment & { source_end_frame: number; output_start_frame: number; output_end_frame: number; source_hash: string | null };
+type Slot = Assignment & SlotBlack & { source_end_frame: number; output_start_frame: number; output_end_frame: number; source_hash: string | null };
 type Style = "every_1" | "every_2" | "every_4" | "strong" | "energy";
 type Music = { every_beats?: number | null; style?: Style | null; min_shot_frames?: number | null; widened?: number | null; intro_slots?: number | null; fallback_seconds?: number | null };
 type Sequence = { schema_version: 1 | 2; revision: number; slots: Slot[]; output_frames: number; music?: Music | null };
@@ -40,6 +41,8 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   const [review, setReview] = useState<Assignment | null>(null);
   const [cut, setCut] = useState(savedCut());
   const [playingRange, setPlayingRange] = useState(false);
+  // The slot range whose preview is black right now.
+  const [blackRange, setBlackRange] = useState("");
   const player = useRef<HTMLVideoElement | null>(null), action = useRef<AbortController | null>(null);
   const sequence = result?.sequence;
   const dirty = !!sequence && JSON.stringify(slots) !== JSON.stringify(drafts(sequence.slots));
@@ -72,6 +75,21 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
   }
   const invalid = slots.findIndex(s => !!problem(s)), total = slots.reduce((n, s) => n + Math.round(Number(s.duration) * 30), 0);
   const bounded = total <= 3600 && slots.length >= 1 && slots.length <= 60;
+  const blackOf = (s?: Draft) => slotBlack(sequence?.slots.find(v => v.id === s?.id), Math.round(Number(s?.duration) * 30));
+  const black = blackOf(slot);
+  const rangeKey = `${slot?.id}:${slot?.clip_id}:${start}:${duration}`;
+  /** Black as in the video while the range plays and where it stopped; looking around by hand shows the footage. */
+  function followBlack() {
+    const video = player.current; if (!video) return;
+    const frames = Math.round(duration * 30), frame = Math.min(frames - 1, Math.floor((video.currentTime - start) * 30 + .001));
+    setBlackRange((playingRange || Math.abs(video.currentTime - end) < .02) && frame >= 0 && black.covers(frame) ? rangeKey : "");
+  }
+  useEffect(() => {
+    if (!playingRange || !black.note) return;
+    // Every screen refresh: timeupdate comes about four times a second, too rarely for a short black.
+    let next = requestAnimationFrame(function tick() { followBlack(); next = requestAnimationFrame(tick); });
+    return () => cancelAnimationFrame(next);
+  });
   const rangeValid = !!slot && !!source?.available && !problem(slot);
   function patch(change: Partial<Draft>) { setPlayingRange(false); player.current?.pause(); setSlots(v => v.map(s => s.id === selected ? { ...s, ...change } : s)); }
   function select(id: string) { setReview(null); player.current?.pause(); setPlayingRange(false); setSelected(id); const n = slots.findIndex(s => s.id === id); navigation?.select({ kind: "slot", id, label: `Sequence slot ${n + 1}`, time: slots.slice(0, n).reduce((t, s) => t + Number(s.duration), 0) }); }
@@ -107,17 +125,19 @@ export function SequenceEditor({ projectId, onState, song = false }: { projectId
       {result?.message && <Banner tone="info" role="status">{result.message}</Banner>}
       <div className="sequence-editor">
         <div><WorkspaceSurface name="strip"><p className="eyebrow">Sequence · select a slot to edit</p><ol className="sequence-slots">{slots.map((s, i) => <li key={s.id}>
-          <button aria-pressed={selected === s.id} onClick={() => select(s.id)}>Slot {i + 1} · {Number(s.duration).toFixed(3)} s · {clips.find(c => c.id === s.clip_id)?.name ?? "Unassigned"}</button>
+          <button aria-pressed={selected === s.id} onClick={() => select(s.id)}>Slot {i + 1} · {Number(s.duration).toFixed(3)} s · {clips.find(c => c.id === s.clip_id)?.name ?? "Unassigned"}{blackOf(s).note && ` · ${blackOf(s).note}`}</button>
           <button aria-label={`Move slot ${i+1} earlier`} disabled={busy || i === 0} onClick={() => move(i, -1)}>↑ Earlier</button><button aria-label={`Move slot ${i+1} later`} disabled={busy || i === slots.length - 1} onClick={() => move(i, 1)}>↓ Later</button>
           <button aria-label={`Remove slot ${i+1}`} disabled={busy || slots.length === 1} onClick={() => { const next = slots.filter(v => v.id !== s.id); setSlots(next); if (selected === s.id) select(next[0].id); }}>Remove slot</button>
         </li>)}</ol></WorkspaceSurface><button disabled={busy || slots.length >= 60} onClick={() => { const id = crypto.randomUUID(); setSlots(v => [...v, { id, clip_id: null, start: "0", duration: "1" }]); select(id); }}>Add slot</button></div>
         {slot && <div className="sequence-trim" role="group" aria-label="Selected source range">
           <h4>Slot {slots.findIndex(s => s.id === slot.id) + 1}</h4>
           {!song && <p className="hint">{slot.reference_start_frame != null && slot.reference_end_frame != null ? `Associated reference ${(slot.reference_start_frame/30).toFixed(3)}–${(slot.reference_end_frame/30).toFixed(3)} s. This interval stays with the slot when reordered or resized.` : "No reference interval: automatic selection uses measurements for this slot. Regenerate slots from reference pacing to establish shot associations."}</p>}
+          {black.note && <p className="hint">{black.note}, as in the reference. The video shows black there instead of this clip.</p>}
           {review && <p>Reviewing proposed range; the draft is unchanged. <button onClick={() => setReview(null)}>Return to draft range</button></p>}
           <label>Source clip <select aria-label="Source clip" value={slot.clip_id ?? ""} disabled={busy || !!review} onChange={e => patch({ clip_id: e.target.value || null, start: "0" })}><option value="">Choose footage</option>{clips.map(c => <option key={c.id} value={c.id} disabled={!c.available}>{c.name}{!c.available ? " (unavailable)" : ""}</option>)}</select></label>
           <label>Slot duration (seconds) <input type="number" min={1/30} max={120} step={1/30} value={slot.duration} disabled={busy || !!review} onChange={e => patch({ duration: e.target.value })} /></label>
-          {source && <><video key={`${slot.id}-${source.id}`} ref={player} className="rendered-video" controls preload="metadata" src={`${apiBase}/api/projects/${encodeURIComponent(projectId)}/clips/${source.id}/video`} aria-label="Selected source video" onTimeUpdate={() => { const video = player.current; if (playingRange && video && video.currentTime >= end) { video.pause(); video.currentTime = end; setPlayingRange(false); } }} onEnded={() => setPlayingRange(false)} />
+          {source && <><video key={`${slot.id}-${source.id}`} ref={player} className="rendered-video" controls preload="metadata" src={`${apiBase}/api/projects/${encodeURIComponent(projectId)}/clips/${source.id}/video`} aria-label="Selected source video" data-black={blackRange === rangeKey}
+            style={blackRange === rangeKey ? { background: "#000", objectPosition: "-10000px" } : undefined} onTimeUpdate={() => { followBlack(); const video = player.current; if (playingRange && video && video.currentTime >= end) { video.pause(); video.currentTime = end; setPlayingRange(false); } }} onEnded={() => setPlayingRange(false)} />
             <p>Target {duration.toFixed(3)} s · Available source {available.toFixed(3)} s · Selected {Number.isFinite(start) ? start.toFixed(3) : "?"}–{Number.isFinite(end) ? end.toFixed(3) : "?"} s</p>
             <div className="source-range" aria-label="Selected section" ><span style={{ left: `${Math.max(0, start/available*100)}%`, right: `${Math.max(0, 100-end/available*100)}%` }} /></div>
             <label>Range start <input type="range" min={0} max={Math.max(0, available-duration)} step={1/30} value={Number.isFinite(start) ? Math.max(0, start) : 0} disabled={busy || !!review || duration > available} onChange={e => patch({ start: e.target.value })} /></label>

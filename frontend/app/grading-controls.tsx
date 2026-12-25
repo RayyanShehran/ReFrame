@@ -6,6 +6,7 @@ import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { WorkspaceSurface, useWorkspaceNavigation, useWorkspaceReport } from "./guided-workspace";
 import type { SequenceState } from "./sequence-editor";
 import type { SlotUpdate } from "./slot-notice";
+import { slotBlack, type SlotBlack } from "./slot-black";
 import { Badge, Banner, Details } from "./ui";
 
 export const colorModes = { original: "Original / no color adjustment", basic: "Basic adjustments", transfer: "Reference color transfer" };
@@ -15,8 +16,8 @@ export const defaultControls: Controls = { strength: .5, shadows: 0, midtones: 0
 type Settings = { schema_version: 1; revision: number; mode: ColorMode; controls: Record<string, Controls>; shot_slots: string[]; updated_at: string | null };
 type Entry = { valid: boolean; message: string | null; match: { key: string; clip_id: string; slot_id: string | null; sequence_revision: number | null; source_hash: string; reference: { source: { canonical_url: string; media_sha256: string } }; model: { algorithm: string; warnings: string[] }; prepared_at: string } };
 type Operation = MediaOperation & { settings: Settings; entries: Entry[]; completed: number; total: number };
-type Slot = { id: string; clip_id: string | null; source_start_frame: number; source_end_frame: number; reference_start_frame: number | null; reference_end_frame: number | null };
-export type PreviewChoice = { key: string; name: string; clipId: string; slotId?: string; start: number; end: number; version?: string };
+type Slot = SlotBlack & { id: string; clip_id: string | null; source_start_frame: number; source_end_frame: number; reference_start_frame: number | null; reference_end_frame: number | null };
+export type PreviewChoice = { key: string; name: string; clipId: string; slotId?: string; start: number; end: number; middle?: number; version?: string };
 export type GradingState = { revision: number; mode: ColorMode; ready: boolean; dirty: boolean; busy: boolean; sequenceReady: boolean; choices: PreviewChoice[]; sequenceRevision: number | null; version?: string; rematch?: SlotUpdate };
 export const initialGrading: GradingState = { revision: 0, mode: "basic", ready: false, dirty: false, busy: false, sequenceReady: false, choices: [], sequenceRevision: null };
 const refinements = [
@@ -56,7 +57,7 @@ export function GradingControls({ projectId, sourceKey, analysesReady, sequence,
   // Matching never touches the draft: unsaved edits on any slot stay as they are.
   const rematch = useCallback(() => void start({ expected_revision: gradingRevision, replace: false, shot_slots: (JSON.parse(movedKey) as { id: string }[]).map(s => s.id), expected_sequence_revision: sequenceRevision }, "/prepare"), [start, gradingRevision, sequenceRevision, movedKey]);
   const choices: PreviewChoice[] = [...clips.map(c => ({ key: `clip:${c.id}`, name: c.name, clipId: c.id, start: 0, end: c.metadata.duration_seconds })),
-    ...slots.filter(s => s.clip_id).map((s, i) => ({ key: `slot:${s.id}`, name: `Slot ${i + 1} · ${clips.find(c => c.id === s.clip_id)?.name ?? "footage"}`, clipId: s.clip_id!, slotId: s.id, start: s.source_start_frame / 30, end: s.source_end_frame / 30 }))];
+    ...slots.filter(s => s.clip_id).map((s, i) => ({ key: `slot:${s.id}`, name: `Slot ${i + 1} · ${clips.find(c => c.id === s.clip_id)?.name ?? "footage"}`, clipId: s.clip_id!, slotId: s.id, start: s.source_start_frame / 30, end: s.source_end_frame / 30, ...(s.black_in || s.black_out ? { middle: (s.source_start_frame + slotBlack(s, s.source_end_frame - s.source_start_frame).middle) / 30 } : {}) }))];
   for (const c of choices) { const route = c.slotId && saved?.shot_slots.includes(c.slotId) ? c.key : `clip:${c.clipId}`; const e = operation?.entries.find(e => e.match.key === route); c.version = `${e?.valid}:${e?.match.prepared_at}:${clips.find(clip => clip.id === c.clipId)?.sha256}`; }
   const version = JSON.stringify(operation?.entries.map(e => [e.match.key, e.match.prepared_at, e.valid]));
   const choicesKey = JSON.stringify(choices);

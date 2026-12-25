@@ -25,7 +25,7 @@ export function FramePreview({ projectId, duration, revision, recipeReady, recip
   const choice = grading?.choices.find(c => c.key === (choiceKey || selectedSlot)) ?? grading?.choices[0];
   const rangeStart = choice?.start ?? 0, rangeEnd = choice?.end ?? duration;
   const [draftTime, setTime] = useState<string | null>(null);
-  const time = draftTime ?? (rangeEnd !== null ? String((rangeStart + rangeEnd) / 2) : "");
+  const time = draftTime ?? (rangeEnd !== null ? String(choice?.middle ?? (rangeStart + rangeEnd) / 2) : "");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const action = useRef<AbortController | null>(null), generation = useRef(0);
