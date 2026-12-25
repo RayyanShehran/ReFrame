@@ -2,13 +2,13 @@
 
 import { OptionalFeatures } from "./optional-features";
 import { Preparation } from "./preparation";
-import { WorkspaceSection } from "./guided-workspace";
+import { useWorkspaceNavigation, WorkspaceSection } from "./guided-workspace";
 import { PacingBlueprint } from "./pacing-blueprint";
 import { useCallback, useState } from "react";
 import { ColorRecipe } from "./color-recipe";
 import { ReferenceMedia } from "./reference-media";
 import { StyleBlueprint, type Blueprint } from "./style-blueprint";
-import { Details } from "./ui";
+import { Banner, Button, Details } from "./ui";
 import { SongPanel } from "./song-panel";
 
 export function colorDifferences(reference: Blueprint["color"], footage: Blueprint["color"]) {
@@ -18,11 +18,16 @@ export function colorDifferences(reference: Blueprint["color"], footage: Bluepri
     ...reference.rgb_mean.map((value, index) => value - footage.rgb_mean[index])].map(value => value * 100);
 }
 
-export function ProjectColors({ projectId, hasFootage, footageDuration = null, libraryKey = "", song = false }: { projectId: string; hasFootage: boolean; footageDuration?: number | null; libraryKey?: string; song?: boolean }) {
+export function ProjectColors({ projectId, hasFootage, footageDuration = null, libraryKey = "", song = false, generated = 0 }: { generated?: number; projectId: string; hasFootage: boolean; footageDuration?: number | null; libraryKey?: string; song?: boolean }) {
   const [mediaReady, setMediaReady] = useState(false), [songKey, setSongKey] = useState(0);
   // A re-analysis saved new slots: load every editor again.
   const [reanalysis, setReanalysis] = useState(0);
   const reload = useCallback(() => setReanalysis(value => value + 1), []);
+  // So did a Generate on the page around the editor (`generated` counts them), which also replaced the video.
+  const unsaved = useWorkspaceNavigation()?.unsaved ?? [], [loaded, setLoaded] = useState(generated);
+  if (loaded !== generated && !unsaved.length) setLoaded(generated);
+  const stale = loaded !== generated && <Banner tone="warning" role="alert">Generate has run since you opened Customize. The editors still show the video and settings from before, because you have unsaved edits in {unsaved.join(", ")}. Saving them can be refused.
+    <Button onClick={() => setLoaded(generated)}>Discard unsaved edits and load the current video</Button></Banner>;
   const [reference, setReference] = useState<Blueprint | null>(null);
   const [footage, setFootage] = useState<Blueprint | null>(null);
   const ready = reference && footage && hasFootage;
@@ -30,12 +35,12 @@ export function ProjectColors({ projectId, hasFootage, footageDuration = null, l
   const values = (b: Blueprint) => [b.color.brightness_p50, b.color.contrast_spread, b.color.mean_hsv_saturation, ...b.color.rgb_mean];
   const differences = ready ? colorDifferences(reference.color, footage.color) : [];
   // Song projects have no reference: no preparation, reference colors or pacing; the song sets the cuts.
-  if (song) return <>
+  if (song) return <>{stale}
     <WorkspaceSection section="reference"><SongPanel projectId={projectId} onChange={() => setSongKey(v => v + 1)} /></WorkspaceSection>
     <WorkspaceSection section="audio"><Details summary="Optional feature readiness"><OptionalFeatures key={projectId} projectId={projectId} /></Details></WorkspaceSection>
-    <ColorRecipe key={projectId} projectId={projectId} analysesReady={false} sourceKey={`${hasFootage}-${songKey}-${libraryKey}`} footageDuration={footageDuration} song />
+    <ColorRecipe key={`${projectId}-${loaded}`} projectId={projectId} analysesReady={false} sourceKey={`${hasFootage}-${songKey}-${libraryKey}`} footageDuration={footageDuration} song />
   </>;
-  return <Preparation key={projectId} hasFootage={hasFootage}>
+  return <>{stale}<Preparation key={`${projectId}-${loaded}`} hasFootage={hasFootage}>
     <WorkspaceSection section="reference"><ReferenceMedia projectId={projectId} onReady={setMediaReady} showAnalysis={false} onColorChange={setReference} /></WorkspaceSection>
     <WorkspaceSection section="audio"><Details summary="Optional feature readiness"><OptionalFeatures key={projectId} projectId={projectId} /></Details></WorkspaceSection>
     <ColorRecipe key={`${projectId}-${reanalysis}`} projectId={projectId} analysesReady={!!ready} sourceKey={`${hasFootage}-${mediaReady}-${libraryKey}`} footageDuration={footageDuration} />
@@ -56,5 +61,5 @@ export function ProjectColors({ projectId, hasFootage, footageDuration = null, l
       </>}
     </section>
     </WorkspaceSection><WorkspaceSection section="cuts">{mediaReady && <PacingBlueprint projectId={projectId} onReanalysed={reload} />}</WorkspaceSection>
-  </Preparation>;
+  </Preparation></>;
 }

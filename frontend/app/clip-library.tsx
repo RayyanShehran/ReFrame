@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ClipUpload, FootagePicker, parseClipDetails, type ClipDetails } from "./clip-upload";
+import { useLeaveWarning } from "./guided-workspace";
 import { Badge, Banner, Details } from "./ui";
 
 export const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -66,6 +67,7 @@ function LibraryContents({ projectId, sourceKey, onSaved, initialDetails, showOr
     updateQueue([...items.current, ...added]);
   }
   const [names, setNames] = useState<Record<string, string>>({});
+  useLeaveWarning(!!library?.clips.some(c => names[c.id] !== undefined && names[c.id] !== c.name));
   const [remove, setRemove] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   function restore(data: unknown) {

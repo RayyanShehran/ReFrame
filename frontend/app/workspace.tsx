@@ -8,7 +8,7 @@ import { parseClipDetails, type ClipDetails } from "./clip-upload";
 import { ReferenceSelection } from "./reference-selection";
 import { GuidedWorkspace, WorkspaceSection, useWorkspaceReport, type Section } from "./guided-workspace";
 import { ProjectColors } from "./project-colors";
-import { DeleteProject } from "./delete-project";
+import { DeleteProject, linkCreator } from "./delete-project";
 import { Details } from "./ui";
 
 type Project = {
@@ -62,7 +62,7 @@ function ProposalDraftStatus({ dirty, issues }: { dirty: boolean; issues: number
   return null;
 }
 
-export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0, onSection }: { onSection?: (section: Section) => void; onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
+export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0, onSection, onRendered, generated }: { generated?: number; onRendered?: () => void; onSection?: (section: Section) => void; onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [current, setCurrent] = useState<Project | null>(null);
@@ -202,14 +202,14 @@ export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, h
     </>}
     {current && <section className="footage-section" aria-label="Saved project workspace">
       <div className="project-heading"><p className="eyebrow">Editing workspace</p><h1>{current.name}</h1></div>
-      <GuidedWorkspace key={current.id} song={current.kind === "song"} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget} onSection={onSection}>
+      <GuidedWorkspace key={current.id} song={current.kind === "song"} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget} onSection={onSection} onRendered={onRendered}>
       <ProposalDraftStatus dirty={captionReviewDirty} issues={captionReviewIssues} />
       {current.reference && <WorkspaceSection section="reference"><div className="reference-card"><h3>{current.reference.title || "TikTok reference"}</h3>
-        <p className="panel-scope">Creator: {current.reference.author_name || "Unavailable"}</p>
+        <p className="panel-scope">Creator: {current.reference.author_name || linkCreator(current.reference.canonical_url) || "Unavailable"}</p>
         <a href={current.reference.canonical_url} target="_blank" rel="noreferrer">Open reference on TikTok</a>
         <Details><p className="hint">Saved metadata snapshot from {current.reference_inspected_at}. The reference is fixed for this project.</p></Details>
       </div></WorkspaceSection>}
-      {current.status === "active" && <ProjectColors key={current.id} projectId={current.id} hasFootage={current.clip_status === "ready"} footageDuration={current.clip?.duration_seconds ?? null} libraryKey={current.updated_at} song={current.kind === "song"} />}
+      {current.status === "active" && <ProjectColors key={current.id} projectId={current.id} hasFootage={current.clip_status === "ready"} footageDuration={current.clip?.duration_seconds ?? null} libraryKey={current.updated_at} song={current.kind === "song"} generated={generated} />}
       <WorkspaceSection section="captions"><div ref={onCaptionReviewTarget} /></WorkspaceSection>
       <WorkspaceSection section="footage">{current.status === "deleting" ? <p role="alert">Deletion is incomplete. Retry deletion from the project list.</p> :
         current.clip_status === "empty" || current.clip_status === "ready" ?

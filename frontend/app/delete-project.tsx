@@ -3,11 +3,13 @@
 import { useId } from "react";
 import { Banner, Confirm } from "./ui";
 
+/** The creator in a TikTok link (`@name`), also when TikTok names none. */
+export const linkCreator = (url: string) => url.match(/@[^/?#]+/)?.[0];
 type Deletable = { name: string; created_at?: string; reference: { canonical_url: string } | null };
 /** Tells apart projects that share a name: the reference's creator and the day it was saved. */
 export function projectDetail(project: Deletable) {
   const saved = project.created_at ? new Date(project.created_at) : null;
-  return [project.reference ? project.reference.canonical_url.match(/@[^/?#]+/)?.[0] ?? "TikTok reference" : "Song",
+  return [project.reference ? linkCreator(project.reference.canonical_url) ?? "TikTok reference" : "Song",
     saved && !Number.isNaN(saved.getTime()) && `saved ${saved.toLocaleDateString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`].filter(Boolean).join(" · ");
 }
 /** The one deletion confirmation, shown under the project's own row. */

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MatchFrame, Rectangle } from "./font-matching";
+import { useLeaveWarning } from "./guided-workspace";
 import { Badge, Banner } from "./ui";
 
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -24,6 +25,7 @@ export function ReferenceOcr({projectId, frame, rectangle, polarity, disabled, o
  const context = JSON.stringify([projectId,frame?.reference_operation_id,frame?.source.media_sha256,frame?.requested_timestamp_seconds,rectangle,language,polarity,capability?.token]);
  const current = !!proposal && !!frame && proposal.project_id === projectId && proposal.reference_operation_id === frame.reference_operation_id && proposal.source.media_sha256 === frame.source.media_sha256 && proposal.requested_timestamp_seconds === frame.requested_timestamp_seconds && JSON.stringify(proposal.rectangle) === JSON.stringify(rectangle) && proposal.language === language && proposal.polarity === polarity && proposal.capability_token === capability?.token;
  const validRegion = rectangle.width > 0 && rectangle.height > 0 && rectangle.x >= 0 && rectangle.y >= 0 && rectangle.x + rectangle.width <= 1.000001 && rectangle.y + rectangle.height <= 1.000001;
+ useLeaveWarning(!!proposal && edited !== proposal.text);
  useEffect(() => {onBusy(busy); return () => onBusy(false);},[busy,onBusy]);
  // Settle context ownership before enabled controls can start a new request.
  useLayoutEffect(() => {function cancel(){generation.current++; action.current?.abort();} cancel(); return cancel;},[context]);

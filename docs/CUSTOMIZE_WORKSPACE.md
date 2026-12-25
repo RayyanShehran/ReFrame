@@ -27,10 +27,22 @@ Desktop (1440px) has navigation, monitor/strip and a separately scrolling inspec
 
 The address holds the project and, while Customize is open, its section:
 `?project=<id>&edit=<section>`. A reload opens the same section. Unsaved edits are not kept over a
-reload. Opening Customize adds a step to the browser history, so Back closes it and Forward opens it
+reload, so the browser asks first while there are any (`useLeaveWarning` in
+`guided-workspace.tsx`). A panel that reports `dirty` is covered; any other draft calls the hook itself. Opening Customize adds a step to the browser history, so Back closes it and Forward opens it
 again with its drafts; changing section replaces the address and adds no step. An unknown section
 shows the result page, a section this kind of project does not have opens Cuts, and a deleted
 project gives a clean start with a message.
+
+## The newest video
+
+The result page and Customize show the same video: the one `GET /render` names. The result page
+reads it when a project opens, when Generate ends and when a render in Customize starts, ends or
+fails, and it follows a running render to its end, also after Customize is closed or the page is
+reloaded. Generate's own record is not used for this: it keeps naming the video it made, whose file
+a later render replaces. A failed render leaves the last good video in place.
+
+An editor left open behind the page loads its settings and video again when Generate ends. With
+unsaved edits it keeps them and shows a warning with a button that discards them.
 
 ## Browser verification
 

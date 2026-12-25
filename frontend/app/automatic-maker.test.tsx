@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AutomaticMaker } from "./automatic-maker";
-vi.mock("./workspace", () => ({ Workspace: ({ onDeleted }: { onDeleted?: (id: string) => void }) => <div>Advanced editor<input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
+vi.mock("./workspace", () => ({ Workspace: ({ onDeleted, onRendered, generated }: { onDeleted?: (id: string) => void; onRendered?: () => void; generated?: number }) => <div data-testid="editor" data-generated={generated}>Advanced editor<button onClick={onRendered}>Report render</button><input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
 const pid = "11111111-1111-4111-8111-111111111111";
 const metadata = { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" };
 const library = (count: number) => ({ clips: Array.from({ length: count }, (_, i) => ({ id: `11111111-1111-4111-8111-${String(i).padStart(12,"0")}`, name: `Clip ${i}`, primary: i===0, available: true, sha256: "a".repeat(64), metadata })), total_bytes: count*1000, max_clips: 10, max_bytes: 500*1024*1024 });
@@ -52,6 +52,7 @@ it("restores the saved generation and playable output without opening Customize"
   await waitFor(()=>expect(screen.getByLabelText("Audio")).toHaveValue("mute"));
   expect(screen.getByLabelText("Captions")).toHaveValue("off");
   expect(screen.getByRole("link",{name:"Download video"})).toHaveAttribute("href",expect.stringContaining("saved-output/download"));
+  expect(screen.getByRole("link",{name:"Download video"})).toHaveAttribute("target","_blank");  // Unsaved edits in the hidden editor must not ask here.
   expect(screen.queryByText("Advanced editor")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Customize"}));
   expect(screen.getByText("Advanced editor")).toBeInTheDocument();
@@ -487,4 +488,108 @@ it("starts clean when the project of a reloaded Customize was deleted", async ()
   expect(window.location.search).toBe("");
   expect(screen.queryByText("Advanced editor")).not.toBeInTheDocument();
   expect(screen.getByLabelText("TikTok reference link")).toBeEnabled();
+});
+
+// Generate's own record keeps naming the video it made, also after a newer render in Customize.
+const rendering = (first: unknown) => {
+  const server = { render: first, generated: Promise.resolve() };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/render")) return ok(server.render);
+    if (url.endsWith("/generation")) { await server.generated; return ok({project_id:pid,revision:1,status:"ready",stage:"Rendering",output_id:"first",options:null,notices:[],failure_code:null,message:null}); }
+    return saved()(url);
+  }));
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  return server;
+};
+const output = (id: string, status = "ready") => ({ status, message: null, failure_code: null, output: { output_id: id } });
+const shows = (id: string) => waitFor(() => {
+  expect(screen.getByLabelText("Generated video")).toHaveAttribute("src", expect.stringContaining(`/outputs/${id}/video`));
+  expect(screen.getByRole("link",{name:"Download video"})).toHaveAttribute("href", expect.stringContaining(`/outputs/${id}/download`));
+}, { timeout: 4000 });
+const report = () => fireEvent.click(screen.getByRole("button",{name:"Report render"}));
+
+it("plays and downloads the video rendered in Customize, also the second one and after Back", async () => {
+  const server = rendering(output("first"));
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("first");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  server.render = output("second"); report();
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  await shows("second");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  server.render = output("third"); report();
+  await back();
+  await shows("third");
+});
+
+it("takes over a render that ends after Customize was closed or the page was reloaded", async () => {
+  const server = rendering(output("first"));
+  const view = render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("first");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  server.render = output("first", "running"); report();
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  await act(async () => {}); await shows("first");
+  server.render = output("second");
+  await shows("second");
+  view.unmount();
+  server.render = output("second", "running");
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("second");
+  server.render = output("third");
+  await shows("third");
+}, 10000);
+
+it("keeps the last good video when a render in Customize fails", async () => {
+  const server = rendering(output("first"));
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("first");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  server.render = output("second"); report(); await shows("second");
+  server.render = { ...output("second", "failed"), message: "Rendering failed.", failure_code: "render_failed" }; report();
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  await act(async () => {}); await shows("second");
+});
+
+it("shows the newest video after a reload even when Generate's record answers last", async () => {
+  const server = rendering(output("second"));
+  let answer = () => {};
+  server.generated = new Promise(resolve => { answer = resolve; });
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("second");
+  await act(async () => { answer(); }); await act(async () => {});
+  await shows("second");
+});
+
+it("takes the creator from the link when TikTok does not name one", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/api/references/inspect")
+    ? ok({ provider: "tiktok", video_id: "123", canonical_url: "https://www.tiktok.com/@fixture/video/123", title: "Sunset", author_name: null, metadata_status: "available", analysis_status: "not_started" }) : ok([])));
+  render(<AutomaticMaker />);
+  await act(async () => {});  // Let the mount-time open(null) reset finish before typing.
+  fireEvent.change(screen.getByLabelText("TikTok reference link"), { target: { value: "https://www.tiktok.com/@fixture/video/123" } });
+  expect(await screen.findByText("Sunset · @fixture", undefined, { timeout: 3000 })).toBeVisible();
+});
+
+it("tells the open editor when Generate has replaced its video", async () => {
+  const generation = (status: string, id: string) => ({project_id:pid,revision:1,status,stage:"Rendering",output_id:id,options:null,notices:[],failure_code:null,message:null});
+  let current = generation("ready", "first");
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/render")) return ok(output(current.output_id));
+    if (!url.endsWith("/generation")) return saved()(url);
+    if (options.method === "POST") current = generation("running", "first");
+    return ok(current);
+  }));
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("first");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  const editor = screen.getByTestId("editor");
+  expect(editor).toHaveAttribute("data-generated", "0");
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  fireEvent.click(screen.getByRole("button",{name:"Generate again"}));
+  await screen.findByLabelText("Generation progress");
+  expect(editor).toHaveAttribute("data-generated", "0");
+  current = generation("ready", "second");
+  await shows("second");
+  expect(editor).toHaveAttribute("data-generated", "1");
 });

@@ -2,6 +2,19 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Newest video, camera motion after Re-analyse, leave warning — 2026-12-25
+
+- After a render in Customize the result page plays and downloads
+  [the new video](CUSTOMIZE_WORKSPACE.md#the-newest-video) without a reload. The other way round, an
+  editor left open loads the new video and settings after Generate, but never over unsaved edits.
+- [Re-analyse](CAMERA_MOTION.md#re-analyse) also measures the camera motion again and saves it with the
+  slots in one step. Projects re-analysed before this get a note in Customize that asks for it.
+- Reloading or closing the tab asks first while Customize has unsaved edits.
+- Small display fixes: the creator comes from the link when TikTok names none, a new caption asks for
+  its words instead of showing an error, and "Remove slot" stays inside its card.
+
+No render or schema change.
+
 ## Smaller editor problems — 2026-12-25
 
 - A slot that starts or ends in [plain black](TRANSITIONS.md#in-the-editor) says so and for how long.

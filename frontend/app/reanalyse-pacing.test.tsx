@@ -29,7 +29,9 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(2100); });
 async function confirm() {
-  fireEvent.click(await screen.findByRole("button", { name: "Re-analyse" }));
+  // Disabled until the first status answer.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Re-analyse" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Re-analyse" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm re-analysis" }));
   await screen.findByText(/Your current slots stay in use/);
 }
@@ -99,4 +101,17 @@ it("is not offered in song projects", async () => {
   await poll();
   expect(screen.queryByRole("button", { name: "Re-analyse" })).not.toBeInTheDocument();
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/pacing"))).toBe(false);
+});
+
+it("names the step it is on and says that only the camera motion changed", async () => {
+  const onDone = vi.fn();
+  render(<ReanalysePacing projectId="one" onDone={onDone} />);
+  await confirm();
+  state = run("running", { stage: "Measuring camera motion" }); await poll();
+  expect(screen.getByRole("status")).toHaveTextContent("Measuring camera motion");
+  const note = "Camera motion was measured again: 35 of 52 reference shots move.";
+  state = run("ready", { stage: null, summary: { ...found, kept_slots: 0, changed_slots: 0, needs_footage: [], notes: [note] } }); await poll();
+  expect(screen.getByText(note)).toBeVisible();
+  expect(screen.queryByText(/nothing changed/)).not.toBeInTheDocument();
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
 });

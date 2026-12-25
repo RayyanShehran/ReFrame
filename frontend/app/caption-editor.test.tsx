@@ -185,3 +185,19 @@ it("opens the save confirmation beside Save with keyboard focus, and cancelling 
   expect(screen.getByLabelText("Cue 1 text")).toHaveValue("Keep me");
   expect(fetcher.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(0);
 });
+
+it("asks for the words of a new cue without calling it an error", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ok(url.endsWith("/caption-font") ? { revision: 0, font: null, available: true, message: null }
+    : { status: "default", message: null, whole_duration_seconds: 4, track: { schema_version: 1, revision: 0, enabled: false, cues: [], style: defaultStyle, provenance: "manual", timeline: null } })));
+  render(<CaptionEditor projectId="one" planState={{ revision: null, ready: false, dirty: false, busy: false, duration: null }} onState={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add cue" }));
+  const text = screen.getByLabelText("Cue 1 text");
+  expect(screen.getByText("Type the words for cue 1 before saving.")).toBeVisible();
+  expect(screen.queryByText(/^Cue 1: use finite ordered/)).not.toBeInTheDocument();
+  expect(text).toHaveAttribute("aria-invalid", "false");
+  expect(screen.getByRole("button", { name: "Save captions" })).toBeDisabled();
+  // Wrong times are an error, with or without words.
+  fireEvent.change(screen.getByLabelText("Cue 1 end"), { target: { value: "9" } });
+  expect(screen.getByText(/^Cue 1: use finite ordered/)).toBeVisible();
+  expect(text).toHaveAttribute("aria-invalid", "true");
+});

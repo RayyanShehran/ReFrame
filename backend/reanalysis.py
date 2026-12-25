@@ -1,14 +1,20 @@
 """Measure a finished reference pacing again and swap it in without losing the user's work.
 
+Camera motion is measured per pacing shot, so a project that has it gets it measured again for the
+new shots and saved with them.
+
 The saved analysis stays in use, untouched, until one transaction replaces it: a run lives only
 in memory and its staging folder, so a failure or a restart leaves the project as it was.
 """
 
+import logging
+import time
 import uuid
 from typing import Literal
 
 from pydantic import Field
 
+import camera_motion
 import clip_library
 import color_analysis as color
 import color_recipe as recipe
@@ -20,7 +26,9 @@ import reference_engine as engine
 import sequence as sequences
 from references import ReferenceError
 
-TOTAL_SECONDS = pacing.TOTAL_SECONDS
+TOTAL_SECONDS = pacing.TOTAL_SECONDS + camera_motion.TOTAL_SECONDS
+STAGES = ("Finding cuts, flashes and blurs", "Measuring camera motion")
+logger = logging.getLogger(__name__)
 staging, clean_stage, compensate = pacing.staging, pacing.clean_stage, pacing.compensate
 
 
@@ -41,6 +49,7 @@ class Summary(color.Schema):
 class Operation(color.Schema):
     operation_id: str | None = None
     status: Literal["idle", "running", "ready", "failed"] = "idle"
+    stage: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
     failure_code: str | None = None
@@ -72,21 +81,61 @@ def begin_operation(project_id):
     if pacing.get_operation(project_id, True).status != "ready":
         raise ReferenceError(409, "pacing_not_ready", "Analyze the reference's pacing first.")
     source = pacing.source(project_id)
+    # Never measured (only Generate measures it first): the project stays without motion.
+    moving = camera_motion.read(project_id).settings.method is not None
     runs[project_id] = Operation(
-        operation_id=str(uuid.uuid4()), status="running", started_at=projects.now()
+        operation_id=str(uuid.uuid4()),
+        status="running",
+        stage=STAGES[0],
+        started_at=projects.now(),
     )
-    return runs[project_id], source
+    return runs[project_id], source | {"project_id": project_id, "camera_motion": moving}
 
 
 def pipeline(source, directory, stop, deadline):
-    source, blueprint = pacing.pipeline(source, directory, stop, deadline)
+    """The new blueprint and, for a project that has camera motion, its new measurement."""
+    began = time.monotonic()
+    _, blueprint = pacing.pipeline(
+        source, directory, stop, min(deadline, began + pacing.TOTAL_SECONDS)
+    )
     if blueprint.cut_detector == "unavailable":
         # Without it there are no flashes or blurs, and cuts it found earlier would be lost.
         raise engine.RetrievalFailure(
             "cut_detector_unavailable",
             "Finding flashes and blurs needs the optional visual extra, which did not run.",
         )
-    return source, blueprint
+    if not source["camera_motion"]:
+        return source, (blueprint, None)
+    project_id = source["project_id"]
+    runs[project_id] = runs[project_id].model_copy(update={"stage": STAGES[1]})
+    engine._control.stop = stop
+    paced = time.monotonic()
+    try:
+        motion = camera_motion.measure(
+            source["path"],
+            camera_motion.shot_ranges(blueprint),
+            directory / "camera-motion",
+            stop,
+            deadline,
+        )
+    except (TimeoutError, engine.ProbeTimeout):
+        raise engine.RetrievalFailure(
+            "timeout", "Measuring camera motion exceeded its time bound."
+        ) from None
+    except engine.ProbeInterrupted:
+        raise engine.RetrievalFailure("interrupted", "Re-analysis was interrupted.") from None
+    except (engine.SizeLimit, engine.ToolOutputError, ValueError):
+        raise engine.RetrievalFailure(
+            "camera_motion_failed", "Camera motion could not be measured."
+        ) from None
+    finally:
+        engine._control.stop = None
+    logger.info(
+        "Re-analysis: pacing %.2f s, camera motion %.2f s",
+        paced - began,
+        time.monotonic() - paced,
+    )
+    return source, (blueprint, motion)
 
 
 def fail_operation(project_id, operation_id, failure):
@@ -95,6 +144,7 @@ def fail_operation(project_id, operation_id, failure):
         runs[project_id] = current.model_copy(
             update={
                 "status": "failed",
+                "stage": None,
                 "finished_at": projects.now(),
                 "failure_code": failure.code,
                 "message": failure.message,
@@ -125,7 +175,8 @@ def binding(operation_id, blueprint):
     )
 
 
-def commit(project_id, operation_id, source, blueprint, stop, deadline):
+def commit(project_id, operation_id, source, result, stop, deadline):
+    blueprint, motion = result
     color.guard(stop, deadline)
     latest = pacing.source(project_id, stop, deadline)
     if (
@@ -171,9 +222,28 @@ def commit(project_id, operation_id, source, blueprint, stop, deadline):
             update_sequence(db, project_id, before, after, blueprint, clips, music, summary)
             update_plan(db, project_id, before, after, old.shots == blueprint.shots, summary)
             db.execute("UPDATE projects SET updated_at=? WHERE id=?", (projects.now(), project_id))
+        if motion and update_motion(db, project_id, source, motion):
+            summary.changed = True
+            moving = sum(bool(shot.moves) for shot in motion.shots)
+            summary.notes.append(
+                f"Camera motion was measured again: {moving} of {len(motion.shots)} "
+                "reference shots move."
+            )
     runs[project_id] = runs[project_id].model_copy(
-        update={"status": "ready", "finished_at": projects.now(), "summary": summary}
+        update={"status": "ready", "stage": None, "finished_at": projects.now(), "summary": summary}
     )
+
+
+def update_motion(db, project_id, source, motion):
+    """Save the new curves unless they are the saved ones; the on/off choice stays."""
+    saved = camera_motion.saved(db, project_id)
+    fields = camera_motion.measured(
+        motion, source["reference_operation_id"], source["identity"].media_sha256
+    )
+    if all(getattr(saved, name) == value for name, value in fields.items() if name != "timings"):
+        return False
+    camera_motion.write(db, project_id, saved, **fields)
+    return True
 
 
 def updated(model, **changes):

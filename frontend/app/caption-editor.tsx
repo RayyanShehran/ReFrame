@@ -97,8 +97,11 @@ export function CaptionEditor({ projectId, planState, sequenceState = emptySeque
   const disablingAutomatic = provenance === "automatic_transcription" && !enabled && !!track?.revision;
   const duration = disablingAutomatic ? track?.timeline?.duration_seconds ?? null : mode === "sequence" ? sequenceState.duration ?? null : mode === "cuts" ? planState.duration ?? null : result?.whole_duration_seconds ?? null;
   const needsRebind = !disablingAutomatic && !!track?.revision && ((result?.status === "stale" && result.font_available !== false) || mode !== boundMode || (mode === "cuts" && boundPlan !== planState.revision) || (mode === "sequence" && boundSequence !== sequenceState.revision));
-  const invalidIndex = numeric.findIndex((c, i) => !cues[i].start.trim() || !cues[i].end.trim() || !validCues([c]) ||
-    (i > 0 && c.start < numeric[i - 1].end) || (duration !== null && c.end > duration));
+  const invalid = (c: Cue, i: number) => !cues[i].start.trim() || !cues[i].end.trim() || !validCues([c]) ||
+    (i > 0 && c.start < numeric[i - 1].end) || (duration !== null && c.end > duration);
+  const invalidIndex = numeric.findIndex(invalid);
+  // A new cue has only no words yet: that asks for them, it is not a mistake.
+  const wordless = invalidIndex >= 0 && !cues[invalidIndex].text.trim() && !invalid({ ...numeric[invalidIndex], text: "words" }, invalidIndex);
   const canSave = !!result && invalidIndex < 0 && (!enabled || cues.length > 0) && duration !== null &&
     (disablingAutomatic || (mode === "sequence" ? sequenceState.ready && !sequenceState.dirty && !sequenceState.busy : mode !== "cuts" || (planState.ready && !planState.dirty && !planState.busy)));
   function restore(value: Result) {
@@ -162,9 +165,9 @@ export function CaptionEditor({ projectId, planState, sequenceState = emptySeque
         <ol className="cue-list">{cues.map((c, i) => (!issuesOnly || invalidIndex === i) && <li key={i}><button aria-pressed={selectedCue === i} onClick={() => { setSelectedCue(i); navigation?.select({ kind: "cue", id: String(i), label: `Caption cue ${i + 1}`, time: Number(c.start) || 0 }); }}><span>{c.start}–{c.end} s {invalidIndex === i ? " · Fix timing/text" : ""}</span><span dir="auto">{c.text || "Empty cue"}</span></button></li>)}</ol>
         <p className="hint">This filter shows validation issues in this draft. Recognition uncertainty remains in Recognition & evidence.</p></div>
         {cues.map((c, i) => <fieldset key={i} hidden={i !== Math.min(selectedCue, cues.length - 1)} className="caption-cue"><legend>Cue {i + 1}</legend>
-          <label>Start (seconds)<input aria-label={`Cue ${i + 1} start`} type="number" inputMode="decimal" aria-invalid={invalidIndex === i} aria-describedby={invalidIndex === i ? `cue-error-${projectId}` : undefined} min="0" max={duration ?? 120} step="any" value={c.start} onChange={e => edit(i, "start", e.target.value)} /></label>
-          <label>End (seconds)<input aria-label={`Cue ${i + 1} end`} type="number" inputMode="decimal" aria-invalid={invalidIndex === i} aria-describedby={invalidIndex === i ? `cue-error-${projectId}` : undefined} min="0" max={duration ?? 120} step="any" value={c.end} onChange={e => edit(i, "end", e.target.value)} /></label>
-          <label>Plain text<textarea aria-label={`Cue ${i + 1} text`} dir="auto" aria-invalid={invalidIndex === i} aria-describedby={invalidIndex === i ? `cue-error-${projectId}` : undefined} rows={2} value={c.text} onChange={e => edit(i, "text", e.target.value)} /></label>
+          <label>Start (seconds)<input aria-label={`Cue ${i + 1} start`} type="number" inputMode="decimal" aria-invalid={invalidIndex === i && !wordless} aria-describedby={invalidIndex === i ? `cue-error-${projectId}` : undefined} min="0" max={duration ?? 120} step="any" value={c.start} onChange={e => edit(i, "start", e.target.value)} /></label>
+          <label>End (seconds)<input aria-label={`Cue ${i + 1} end`} type="number" inputMode="decimal" aria-invalid={invalidIndex === i && !wordless} aria-describedby={invalidIndex === i ? `cue-error-${projectId}` : undefined} min="0" max={duration ?? 120} step="any" value={c.end} onChange={e => edit(i, "end", e.target.value)} /></label>
+          <label>Plain text<textarea aria-label={`Cue ${i + 1} text`} dir="auto" aria-invalid={invalidIndex === i && !wordless} aria-describedby={invalidIndex === i ? `cue-error-${projectId}` : undefined} rows={2} value={c.text} onChange={e => edit(i, "text", e.target.value)} /></label>
           {!c.appearance && track?.font_binding && <button onClick={() => setCues(all => all.map((cue, n) => n === i ? { ...cue, appearance: { style: { ...style }, animation: { ...animation }, font_binding: track.font_binding! } } : cue))}>Customize this cue’s appearance</button>}
           {c.appearance && <details open><summary>Cue appearance · {c.appearance.font_binding.family}</summary>
             <FontPicker projectId={projectId} revision={revision ?? 0} value={c.appearance.style.font} dirty={dirty} disabled={busy || proposalBusy} onChange={font => setCues(all => all.map((cue, n) => n === i ? { ...cue, appearance: { ...cue.appearance!, style: { ...cue.appearance!.style, font, font_origin: "manual" } } } : cue))} onUploaded={() => run("reload")} onBusy={setFontBusy} />
@@ -173,7 +176,8 @@ export function CaptionEditor({ projectId, planState, sequenceState = emptySeque
           </details>}
           <span>{Array.from(c.text).length}/200 characters</span><button onClick={() => { setCues(all => all.filter((_, n) => n !== i)); setConfirm(false); }}>Delete cue {i + 1}</button>
         </fieldset>)}
-        {invalidIndex >= 0 && <Banner tone="danger" role="alert" id={`cue-error-${projectId}`}>Cue {invalidIndex + 1}: use finite ordered nonoverlapping times inside the output, nonempty text, at most 200 characters and three lines.</Banner>}
+        {wordless && <Banner tone="info" role="status" id={`cue-error-${projectId}`}>Type the words for cue {invalidIndex + 1} before saving.</Banner>}
+        {invalidIndex >= 0 && !wordless && <Banner tone="danger" role="alert" id={`cue-error-${projectId}`}>Cue {invalidIndex + 1}: use finite ordered nonoverlapping times inside the output, nonempty text, at most 200 characters and three lines.</Banner>}
         {enabled && !cues.length && <p>Add at least one cue before enabling captions.</p>}
         <button disabled={cues.length >= 200} onClick={() => { const start = cues.length ? Number(cues[cues.length - 1].end) : 0; setSelectedCue(cues.length); setCues(all => [...all, { start: String(Number.isFinite(start) ? start : 0), end: String(Math.min(duration ?? 120, (Number.isFinite(start) ? start : 0) + 1)), text: "" }]); setConfirm(false); }}>Add cue</button>
       </fieldset>

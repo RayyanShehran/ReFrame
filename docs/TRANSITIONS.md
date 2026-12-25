@@ -83,13 +83,13 @@ reference video again, with no download. Song projects do not have it; they keep
 again".
 
 The saved analysis stays in use while it runs. One transaction then replaces the analysis and
-updates everything bound to it. A failure, a restart or a deletion before that leaves the database
-as it was. The run itself is kept in memory only, so a restart also forgets its result message.
+updates everything bound to it. A failure in either measurement, a restart or a deletion before that
+leaves the database as it was. The run itself is kept in memory only, so a restart also forgets its result message.
 A second request returns the running one. While a render or any other job runs, it is refused with
 `reference_busy`. If the cut detector did not run (no visual extra), it fails and the saved
 analysis stays.
 
-If the measurement is the same as the saved one, nothing is written. Otherwise:
+What is measured the same as before is not written, so a second run changes nothing. Otherwise:
 
 | | What happens |
 | --- | --- |
@@ -99,7 +99,8 @@ If the measurement is the same as the saved one, nothing is written. Otherwise:
 | Merged or moved slot without such an old slot | Needs footage; the result names it. |
 | Captions | Text, timing and style never change. They follow the new slot revision when no kept slot moved in the output; otherwise they ask for the usual confirmation. |
 | Single-clip cut plan | Stays valid if the shot lengths are the same, otherwise stale. |
-| Clips, audio, camera motion, finished renders | Not touched. A render of the old slots is marked outdated. |
+| Camera motion | [Measured again](CAMERA_MOTION.md#re-analyse) for the new shots and saved in the same transaction, with the on/off choice kept. A project where it was never measured stays without. |
+| Clips, audio, finished renders | Not touched. A render of the old slots or the old motion is marked outdated. |
 
 Slots keep the audio mode and offset they were cut to. Slots that were already stale are left
 alone. Caption suggestions that were not applied yet become stale, as after any slot change.

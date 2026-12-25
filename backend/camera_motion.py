@@ -766,6 +766,8 @@ class Settings(color.Schema):
 class Result(color.Schema):
     status: Literal["default", "ready", "stale"]
     settings: Settings
+    # The curves belong to other shots than the saved pacing has: Re-analyse measures them again.
+    outdated: bool = False
 
 
 class SaveRequest(color.Schema):
@@ -793,35 +795,76 @@ def read(project_id):
         str(reference.operation_id),
         reference.media.sha256,
     ) == (settings.reference_operation_id, settings.reference_sha256)
-    return Result(status="ready" if current or not settings.shots else "stale", settings=settings)
+    outdated = False
+    if current and settings.shots:
+        import pacing_analysis  # Imports this module.
+
+        pacing = pacing_analysis.get_operation(project_id)
+        outdated = pacing.status == "ready" and other_shots(settings, pacing.blueprint)
+    return Result(
+        status="ready" if current or not settings.shots else "stale",
+        settings=settings,
+        outdated=outdated,
+    )
+
+
+def shot_ranges(blueprint):
+    """The pacing shots as (start_frame, end_frame): what motion is measured for."""
+    shots = [
+        (round(shot.start_seconds * 30), min(3600, round(shot.end_seconds * 30)))
+        for shot in blueprint.shots
+    ]
+    return [(start, end) for start, end in shots if end > start][:MAX_SHOTS]
+
+
+def other_shots(settings, blueprint):
+    """Whether the saved curves were measured for other shots than the blueprint's.
+
+    Pacing holds every cut the detector finds, moved by 2 frames at most, and `measure` splits a
+    shot only at cuts further than that from its ends. So a measurement of these very shots starts
+    a curve at each of them and nowhere else, except past the last decoded frame.
+    """
+    if blueprint.cut_detector == "unavailable" or not settings.timings:
+        return False
+    starts = [start for start, _ in shot_ranges(blueprint) if start < settings.timings.frames]
+    return [shot.start_frame for shot in settings.shots] != starts
+
+
+def saved(connection, project_id):
+    row = record(project_id, connection)
+    return Settings.model_validate_json(row["settings"]) if row else Settings()
 
 
 def store(project_id, expected_revision, **changes):
     with projects.database() as connection:
-        row = record(project_id, connection)
-        previous = Settings.model_validate_json(row["settings"]) if row else Settings()
+        previous = saved(connection, project_id)
         if previous.revision != expected_revision:
             raise ReferenceError(
                 409, "revision_conflict", "Camera motion changed. Reload before saving."
             )
-        timestamp = projects.now()
-        settings = previous.model_copy(
-            update={
-                **changes,
-                "revision": expected_revision + 1,
-                "created_at": previous.created_at or timestamp,
-                "updated_at": timestamp,
-            }
-        )
-        Settings.model_validate(settings.model_dump())
-        connection.execute(
-            "INSERT INTO camera_motion_settings(project_id,revision,settings) VALUES (?,?,?) "
-            "ON CONFLICT(project_id) DO UPDATE SET "
-            "revision=excluded.revision,settings=excluded.settings",
-            (project_id, settings.revision, settings.model_dump_json()),
-        )
-        connection.execute("UPDATE projects SET updated_at=? WHERE id=?", (timestamp, project_id))
+        write(connection, project_id, previous, **changes)
     return read(project_id)
+
+
+def write(connection, project_id, previous, **changes):
+    """Save the next revision within the caller's transaction."""
+    timestamp = projects.now()
+    settings = previous.model_copy(
+        update={
+            **changes,
+            "revision": previous.revision + 1,
+            "created_at": previous.created_at or timestamp,
+            "updated_at": timestamp,
+        }
+    )
+    Settings.model_validate(settings.model_dump())
+    connection.execute(
+        "INSERT INTO camera_motion_settings(project_id,revision,settings) VALUES (?,?,?) "
+        "ON CONFLICT(project_id) DO UPDATE SET "
+        "revision=excluded.revision,settings=excluded.settings",
+        (project_id, settings.revision, settings.model_dump_json()),
+    )
+    connection.execute("UPDATE projects SET updated_at=? WHERE id=?", (timestamp, project_id))
 
 
 def save(project_id, request):
@@ -837,13 +880,20 @@ def save_analysis(project_id, measurement, expected_revision):
     return store(
         project_id,
         expected_revision,
-        schema_version=2,
-        method=measurement.method,
-        reference_operation_id=str(reference.operation_id),
-        reference_sha256=reference.media.sha256,
-        shots=measurement.shots,
-        timings=measurement.timings,
+        **measured(measurement, reference.operation_id, reference.media.sha256),
     )
+
+
+def measured(measurement, reference_operation_id, reference_sha256):
+    """The setting's fields that a measurement of this reference fills."""
+    return {
+        "schema_version": 2,
+        "method": measurement.method,
+        "reference_operation_id": str(reference_operation_id),
+        "reference_sha256": reference_sha256,
+        "shots": measurement.shots,
+        "timings": measurement.timings,
+    }
 
 
 def render_binding(project_id, expected_revision, sequence):
@@ -933,11 +983,7 @@ def analyze_project(project_id, directory, stop, deadline):
     pacing = pacing_analysis.get_operation(project_id)
     if pacing.status != "ready":
         raise ReferenceError(409, "pacing_not_ready", "Analyze reference pacing first.")
-    shots = [
-        (round(shot.start_seconds * 30), min(3600, round(shot.end_seconds * 30)))
-        for shot in pacing.blueprint.shots
-    ]
-    shots = [(start, end) for start, end in shots if end > start][:MAX_SHOTS]
+    shots = shot_ranges(pacing.blueprint)
     if directory.exists():
         shutil.rmtree(directory)
     try:
