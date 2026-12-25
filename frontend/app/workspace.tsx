@@ -8,7 +8,7 @@ import { parseClipDetails, type ClipDetails } from "./clip-upload";
 import { ReferenceSelection } from "./reference-selection";
 import { GuidedWorkspace, WorkspaceSection, useWorkspaceReport, type Section } from "./guided-workspace";
 import { ProjectColors } from "./project-colors";
-import { DeleteProject } from "./delete-project";
+import { DeleteProject, linkCreator } from "./delete-project";
 import { Details } from "./ui";
 
 type Project = {
@@ -205,7 +205,7 @@ export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, h
       <GuidedWorkspace key={current.id} song={current.kind === "song"} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget} onSection={onSection} onRendered={onRendered}>
       <ProposalDraftStatus dirty={captionReviewDirty} issues={captionReviewIssues} />
       {current.reference && <WorkspaceSection section="reference"><div className="reference-card"><h3>{current.reference.title || "TikTok reference"}</h3>
-        <p className="panel-scope">Creator: {current.reference.author_name || "Unavailable"}</p>
+        <p className="panel-scope">Creator: {current.reference.author_name || linkCreator(current.reference.canonical_url) || "Unavailable"}</p>
         <a href={current.reference.canonical_url} target="_blank" rel="noreferrer">Open reference on TikTok</a>
         <Details><p className="hint">Saved metadata snapshot from {current.reference_inspected_at}. The reference is fixed for this project.</p></Details>
       </div></WorkspaceSection>}

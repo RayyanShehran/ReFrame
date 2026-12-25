@@ -559,3 +559,12 @@ it("shows the newest video after a reload even when Generate's record answers la
   await act(async () => { answer(); }); await act(async () => {});
   await shows("second");
 });
+
+it("takes the creator from the link when TikTok does not name one", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/api/references/inspect")
+    ? ok({ provider: "tiktok", video_id: "123", canonical_url: "https://www.tiktok.com/@fixture/video/123", title: "Sunset", author_name: null, metadata_status: "available", analysis_status: "not_started" }) : ok([])));
+  render(<AutomaticMaker />);
+  await act(async () => {});  // Let the mount-time open(null) reset finish before typing.
+  fireEvent.change(screen.getByLabelText("TikTok reference link"), { target: { value: "https://www.tiktok.com/@fixture/video/123" } });
+  expect(await screen.findByText("Sunset · @fixture", undefined, { timeout: 3000 })).toBeVisible();
+});

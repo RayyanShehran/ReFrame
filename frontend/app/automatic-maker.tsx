@@ -8,7 +8,7 @@ import { AutomaticCaptionReview, type CaptionReview } from "./automatic-caption-
 import { Workspace } from "./workspace";
 import { AppHeader } from "./app-header";
 import { addressSection, type Section } from "./guided-workspace";
-import { DeleteProject, projectDetail } from "./delete-project";
+import { DeleteProject, linkCreator, projectDetail } from "./delete-project";
 import { Badge, Banner, Button, ProgressSteps } from "./ui";
 import { fetchReference } from "./reference-selection";
 import { songTypes } from "./song-panel";
@@ -191,7 +191,7 @@ export function AutomaticMaker() {
     const timer = setTimeout(() => {
       setPreview({ url: previewUrl, state: "checking" });
       fetchReference(previewUrl, controller.signal)
-        .then(details => setPreview({ url: previewUrl, state: "ready", title: details.title, author: details.author_name }))
+        .then(details => setPreview({ url: previewUrl, state: "ready", title: details.title, author: details.author_name || linkCreator(details.canonical_url) }))
         .catch(() => { if (!controller.signal.aborted) setPreview({ url: previewUrl, state: "failed" }); });
     }, 500);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -367,7 +367,7 @@ export function AutomaticMaker() {
     {!projectId && !!projects.length && <section className="recent-projects" aria-labelledby="recent-projects-title"><h2 id="recent-projects-title">Recent projects</h2>
       <ul>{projects.map(project => <li key={project.id}>
         <span className="recent-name">{project.name}</span>
-        <small>{project.kind === "song" ? "Song" : project.reference?.canonical_url.match(/@[^/?#]+/)?.[0] ?? "TikTok reference"}</small>
+        <small>{project.kind === "song" ? "Song" : linkCreator(project.reference?.canonical_url ?? "") ?? "TikTok reference"}</small>
         {project.status === "deleting" && <Badge state="needs-attention">Deletion incomplete</Badge>}
         <button onClick={() => void open(project.id)}>Open {project.name}</button>
       </li>)}</ul></section>}
