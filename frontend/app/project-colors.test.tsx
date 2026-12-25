@@ -74,8 +74,8 @@ it.each([false, true])("loads the editors again after a new Generate, but never 
   view.rerender(page(2, true)); await act(async () => {});
   expect(loads()).toBe(2 * first);
   expect(screen.getByText(/unsaved edits in Audio/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Discard unsaved edits and load the new video" }));
+  fireEvent.click(screen.getByRole("button", { name: "Discard unsaved edits and load the current video" }));
   await act(async () => {});
   expect(loads()).toBe(3 * first);
-  expect(screen.queryByRole("button", { name: "Discard unsaved edits and load the new video" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Discard unsaved edits and load the current video" })).not.toBeInTheDocument();
 });

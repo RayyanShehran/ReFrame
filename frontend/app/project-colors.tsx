@@ -26,8 +26,8 @@ export function ProjectColors({ projectId, hasFootage, footageDuration = null, l
   // So did a Generate on the page around the editor (`generated` counts them), which also replaced the video.
   const unsaved = useWorkspaceNavigation()?.unsaved ?? [], [loaded, setLoaded] = useState(generated);
   if (loaded !== generated && !unsaved.length) setLoaded(generated);
-  const stale = loaded !== generated && <Banner tone="warning" role="alert">Generate made a new video, but the editors still show the old one and its settings because you have unsaved edits in {unsaved.join(", ")}. Saving them can be refused.
-    <Button onClick={() => setLoaded(generated)}>Discard unsaved edits and load the new video</Button></Banner>;
+  const stale = loaded !== generated && <Banner tone="warning" role="alert">Generate has run since you opened Customize. The editors still show the video and settings from before, because you have unsaved edits in {unsaved.join(", ")}. Saving them can be refused.
+    <Button onClick={() => setLoaded(generated)}>Discard unsaved edits and load the current video</Button></Banner>;
   const [reference, setReference] = useState<Blueprint | null>(null);
   const [footage, setFootage] = useState<Blueprint | null>(null);
   const ready = reference && footage && hasFootage;
