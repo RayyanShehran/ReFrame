@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RenderVideo } from "./render-video";
+import { GuidedWorkspace, WorkspaceSection } from "./guided-workspace";
 import { captionContent } from "./caption-editor";
 import { defaultAnimation } from "./caption-animation";
 import { defaultStyle } from "./caption-style-controls";
@@ -197,4 +198,33 @@ it("names the slots after a re-analysis, not the captions, framing and color tha
   view.rerender(<RenderVideo {...props} grading={{ ...grading, content: colorContent({ ...left, controls: { ...left.controls, "clip:a": { ...defaultControls, strength: .9 } } }) }} captionState={{ ...captionState, content: captionContent({ ...captions, revision: 5, cues: [{ start: 0, end: 1, text: "Bye" }] }) }}
     framingState={{ ...framingState, saved: { ...framingState.saved, slots: { [kept]: { ...slot, zoom: 1.5 }, [rebuilt]: slot } } }} />);
   expect(screen.getByText(/^Saved slots, color, captions, framing changed since this output\./)).toBeInTheDocument();
+});
+
+it("asks for a re-analysis, without blocking the render, only while old camera motion is in use", async () => {
+  let motion = { status: "ready", outdated: true, settings: { revision: 2, enabled: true, shots: [{ moves: ["zoom_in"] }] } };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (!url.endsWith("/camera-motion")) return ok(idle);
+    if (options.method === "POST") motion = { ...motion, settings: { ...motion.settings, revision: motion.settings.revision + 1, enabled: !motion.settings.enabled } };
+    return ok(motion);
+  }));
+  const note = /camera motion was measured for older cuts/;
+  const editor = (key: string) => <GuidedWorkspace key={key} hasFootage><WorkspaceSection section="export"><RenderVideo projectId="one" revision={2} recipeReady dirty={false} busy={false} /></WorkspaceSection></GuidedWorkspace>;
+  const view = render(editor("old"));
+  // Customize opens on Cuts: the note stands with the preview, which every section shows.
+  expect(await screen.findByText(note)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  // In Export it stands once, beside the button, which still works.
+  expect(screen.getByText(note)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Render video" })).toBeEnabled();
+  const toggle = screen.getByRole("checkbox", { name: /Copy camera motion/ });
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.queryByText(note)).not.toBeInTheDocument());
+  await waitFor(() => expect(toggle).toBeEnabled());
+  fireEvent.click(toggle);
+  fireEvent.click(within((await screen.findByText(note)).closest("[role=note]") as HTMLElement).getByRole("button", { name: "Open Cuts" }));
+  expect(screen.getByRole("heading", { name: "Cuts" })).toBeVisible();
+  motion = { ...motion, outdated: false };
+  view.rerender(editor("measured again"));
+  await screen.findByText(/1 of 1 reference shots move/);
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
 });

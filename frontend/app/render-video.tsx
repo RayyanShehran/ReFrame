@@ -16,14 +16,14 @@ type Spec = { grading?: { settings: { mode: keyof typeof colorModes; revision: n
 type Output = { output_id: string; spec: Spec; width: number; height: number; duration_seconds: number; size_bytes: number; font_warnings?: string[] };
 type Operation = MediaOperation & { output: Output | null; spec: Spec | null; outdated: boolean };
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
-type Motion = { revision: number; enabled: boolean; moving: number; total: number; stale: boolean };
-const defaultMotion: Motion = { revision: 0, enabled: true, moving: 0, total: 0, stale: false };
+type Motion = { revision: number; enabled: boolean; moving: number; total: number; stale: boolean; outdated: boolean };
+const defaultMotion: Motion = { revision: 0, enabled: true, moving: 0, total: 0, stale: false, outdated: false };
 function parseMotion(data: unknown): Motion {
-  const value = data as { status?: string; settings?: { revision?: unknown; enabled?: unknown; shots?: { moves?: unknown[] }[] } };
+  const value = data as { status?: string; outdated?: unknown; settings?: { revision?: unknown; enabled?: unknown; shots?: { moves?: unknown[] }[] } };
   const settings = value?.settings;
   if (!settings || !Number.isSafeInteger(settings.revision) || (settings.revision as number) < 0 || typeof settings.enabled !== "boolean") return defaultMotion;
   const shots = Array.isArray(settings.shots) ? settings.shots : [];
-  return { revision: settings.revision as number, enabled: settings.enabled, total: shots.length, moving: shots.filter(s => Array.isArray(s?.moves) && s.moves.length).length, stale: value.status === "stale" };
+  return { revision: settings.revision as number, enabled: settings.enabled, total: shots.length, moving: shots.filter(s => Array.isArray(s?.moves) && s.moves.length).length, stale: value.status === "stale", outdated: value.outdated === true };
 }
 function parse(data: unknown): Operation {
   const value = data as Operation;
@@ -82,6 +82,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const running = operation?.status === "running";
   const current = operation?.status === "ready" && !!output && !outdated && !!output.spec.edit_plan === cuts && !!output.spec.sequence === sequence;
   const navigation = useWorkspaceNavigation();
+  const oldMotion = !song && motion?.enabled && motion.outdated && <Banner tone="info" role="note">The camera motion was measured for older cuts. Press Re-analyse in Cuts to measure it again.{navigation && <> <button onClick={() => navigation.open("cuts")}>Open Cuts</button></>}</Banner>;
   const next = navigation?.next;
   const blockers: { section: Section; message: string }[] = [];
   const block = (condition: unknown, section: Section, message: string) => { if (condition) blockers.push({ section, message }); };
@@ -143,6 +144,8 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
     <p role="status">{running ? "Rendering replacement…" : outdated ? "Update required · saved settings changed" : "Saved output"} · {output.width} × {output.height} · Captions {output.spec.captions?.enabled ? "on" : "off"}</p><a className="download-link" href={`${url}/download`}>Download MP4</a></> : <p>{operation ? "No exported video yet. Save your settings and render from Export." : error ? "Your last export could not be loaded. Reopen this project to try again." : "Loading your last export…"}</p>}
     <button onClick={() => navigation?.open("export")}>Review & update output</button>
     <p className="hint">Not a live preview. Unsaved edits do not change this video.</p>
+    {/* Export shows it beside its Render button instead. */}
+    {navigation && navigation.active !== "export" && oldMotion}
     </div></WorkspaceSurface><section className="reference-section" aria-label="Rendered video">
     <h3>Rendered video</h3>
     <p className="panel-scope">Renders your saved settings into a new MP4.</p>
@@ -166,6 +169,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
       {(dirty || audioState.dirty || captionState.dirty || framingState.dirty || (cuts && planState?.dirty) || (sequence && sequenceState.dirty)) && <Banner tone="warning" role="status">Unsaved drafts are not included. Save the changes below before rendering.</Banner>}
     </div>
     {blockers.map(({ section, message }) => <Banner tone="warning" key={message} role="status">{message}{navigation && <> <button onClick={() => navigation.open(section)}>Open {sections[section]}</button></>}</Banner>)}
+    {(!navigation || navigation.active === "export") && oldMotion}
     <WorkspaceSurface name="footer"><button className="button-primary" disabled={!!blockers.length || starting || running || current}
       onClick={() => void start({ ...(grading ? { expected_grading_revision: grading.revision } : {}), expected_revision: revision, expected_audio_revision: audioState.revision, expected_caption_revision: captionState.revision, expected_framing_revision: framingState.revision, ...(motion?.revision ? { expected_motion_revision: motion.revision } : {}), ...(cuts ? { expected_plan_revision: planState?.revision } : sequence ? { expected_sequence_revision: sequenceState.revision } : {}) })}>{operation?.status === "failed" ? "Retry render" : "Render video"}</button></WorkspaceSurface>
     {running && <Badge state="working" role="status">Rendering saved color settings{operation.spec?.edit_plan ? ` and cut plan revision ${operation.spec.edit_plan.revision}` : ""}… This can take up to five minutes.</Badge>}

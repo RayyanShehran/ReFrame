@@ -6,7 +6,7 @@ import { Badge, Banner, Button } from "./ui";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 
 type Summary = { changed: boolean; flashes: number; blurs: number; kept_slots: number; changed_slots: number; needs_footage: number[]; notes: string[] };
-type Operation = MediaOperation & { operation_id: string | null; summary: Summary | null };
+type Operation = MediaOperation & { operation_id: string | null; stage?: string | null; summary: Summary | null };
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
 function parse(data: unknown): Operation {
   const o = data as Operation, s = o?.summary;
@@ -18,7 +18,7 @@ const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ?
 
 /** Analyse a finished reference again. `onDone` reloads the editors, which hold the old slots. */
 export function ReanalysePacing({ projectId, onDone }: { projectId: string; onDone: () => void }) {
-  const { operation, error, starting, start } = useMediaOperation(projectId, "pacing/reanalysis", parse);
+  const { operation, error, starting, start } = useMediaOperation(projectId, "pacing/reanalysis", parse, 240);
   const unsaved = useWorkspaceNavigation()?.unsaved ?? [], dirty = unsaved.length > 0;
   const [confirm, setConfirm] = useState(false);
   // The run seen working here, until its result is in the editors.
@@ -35,19 +35,19 @@ export function ReanalysePacing({ projectId, onDone }: { projectId: string; onDo
   }, [pending, dirty, onDone]);
   return <div role="group" aria-label="Re-analyse the reference">
     {!confirm && !running && <Button disabled={starting || !operation || pending} onClick={() => setConfirm(true)}>Re-analyse</Button>}
-    {!confirm && !running && !summary && <p className="hint">Looks for cuts, flashes and blurs again in the saved reference video. Nothing is downloaded.</p>}
+    {!confirm && !running && !summary && <p className="hint">Looks for cuts, flashes and blurs again in the saved reference video, and measures its camera motion again if this project has it. Nothing is downloaded.</p>}
     {confirm && <div role="group" aria-label="Confirm re-analysis">
       <p>Analyse the saved reference video again?</p>
       <ul className="list-disc space-y-1 pl-4">
-        <li>Kept: your clips, audio, caption text and finished renders, and every slot whose cuts did not move.</li>
+        <li>Kept: your clips, audio, caption text, camera motion on/off choice and finished renders, and every slot whose cuts did not move.</li>
         <li>May reset: where cuts merged or moved, a slot takes the footage and framing of the shot that covers most of it. It can lose its own length and color match, or need footage again.</li>
-        <li>Your last render is marked outdated if the slots change, and caption suggestions you have not applied need reading again.</li>
+        <li>Your last render is marked outdated if the slots or the camera motion change, and caption suggestions you have not applied need reading again.</li>
       </ul>
       {dirty && <Banner tone="warning" role="status">Save or discard your unsaved edits in {unsaved.join(", ")} first.</Banner>}
       <div className="flex flex-wrap gap-2"><Button variant="primary" disabled={dirty || starting} onClick={() => { setConfirm(false); void start(); }}>Confirm re-analysis</Button>
       <Button onClick={() => setConfirm(false)}>Cancel</Button></div>
     </div>}
-    {running && <Badge state="working" role="status">Re-analysing the reference… Your current slots stay in use until it finishes.</Badge>}
+    {running && <Badge state="working" role="status">Re-analysing the reference…{operation.stage && ` ${operation.stage}.`} Your current slots stay in use until it finishes.</Badge>}
     {operation?.status === "failed" && <Banner tone="danger" role="alert">Re-analysis failed: {operation.message || "it could not finish."} Your project was not changed. ({operation.failure_code})</Banner>}
     {error && <Banner tone="danger" role="alert">{error}</Banner>}
     {summary && <div role="status">
