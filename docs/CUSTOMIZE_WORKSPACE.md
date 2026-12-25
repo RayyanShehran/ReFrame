@@ -41,6 +41,9 @@ fails, and it follows a running render to its end, also after Customize is close
 reloaded. Generate's own record is not used for this: it keeps naming the video it made, whose file
 a later render replaces. A failed render leaves the last good video in place.
 
+An editor left open behind the page loads its settings and video again when Generate ends. With
+unsaved edits it keeps them and shows a warning with a button that discards them.
+
 ## Browser verification
 
 One workflow used a disposable **copy** of the existing persisted three-cut generated fixture, served on ports 3001/8001. Neither user project was used for browser editing. The browser file-chooser event timed out; a second 3-second generated MP4 was therefore uploaded through the normal **isolated** API before the source-replacement walkthrough. This is not browser upload verification.
