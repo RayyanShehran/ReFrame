@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RenderVideo } from "./render-video";
+import { captionContent } from "./caption-editor";
+import { defaultAnimation } from "./caption-animation";
+import { defaultStyle } from "./caption-style-controls";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const idle = { status: "idle", output: null, spec: null, outdated: false, message: null, failure_code: null };
@@ -158,4 +161,36 @@ it("saves the camera motion choice and binds its revision to the render", async 
   fireEvent.click(screen.getByRole("button", { name: "Render video" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({ expected_revision: 2, expected_motion_revision: 3 });
+});
+
+it("does not claim there is no export while the export is still loading", async () => {
+  let answer: (value: Response) => void = () => {};
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.endsWith("/render") ? new Promise<Response>(resolve => { answer = resolve; }) : Promise.resolve(ok({}))));
+  render(<RenderVideo projectId="one" revision={2} recipeReady dirty={false} busy={false} />);
+  expect(screen.getByText("Loading your last export…")).toBeInTheDocument();
+  expect(screen.queryByText(/No exported video yet/)).not.toBeInTheDocument();
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/render"), expect.anything()));
+  answer(ok(idle));
+  expect(await screen.findByText(/No exported video yet/)).toBeInTheDocument();
+  expect(screen.queryByText("Loading your last export…")).not.toBeInTheDocument();
+});
+
+it("names the slots after a re-analysis, not the captions and framing that only followed them", async () => {
+  const kept = "00000000-0000-4000-8000-000000000001", old = "00000000-0000-4000-8000-000000000002", rebuilt = "00000000-0000-4000-8000-000000000003";
+  const slot = { fit: "fill" as const, horizontal: .5, vertical: .5, zoom: 1, bars: "auto" as const };
+  const cues = [{ start: 0, end: 1, text: "Hello" }];
+  const captions = { schema_version: 1 as const, enabled: true, cues, style: defaultStyle, animation: defaultAnimation, provenance: "manual" as const, timeline: { mode: "sequence" as const, plan_revision: null, sequence_revision: 1, duration_seconds: 2 } };
+  const framing = { schema_version: 1, format: "portrait" as const, fit: "automatic" as const, horizontal: .5, vertical: .5, bars: "auto" as const, slots: { [kept]: slot, [old]: slot } };
+  const spec = { recipe_revision: 2, sequence: { revision: 1, slots: [{ id: kept }, { id: old }] }, captions: { ...captions, revision: 4 }, framing: { ...framing, revision: 4 } };
+  vi.stubGlobal("fetch", vi.fn(async () => ok({ ...ready, spec, output: { ...ready.output, spec }, outdated: true })));
+  const sequenceState = { revision: 2, ready: true, dirty: false, busy: false, slots: [{ id: kept, clip: "a", start: 0, end: 30 }, { id: rebuilt, clip: "a", start: 30, end: 60 }] };
+  const captionState = { revision: 5, ready: true, dirty: false, busy: false, enabled: true, mode: "sequence" as const, planRevision: null, sequenceRevision: 2, content: captionContent({ ...captions, revision: 5 }) };
+  const framingState = { revision: 5, ready: true, dirty: false, busy: false, saved: { ...framing, slots: { [kept]: slot, [rebuilt]: slot } } };
+  const props = { projectId: "one", revision: 2, recipeReady: true, dirty: false, busy: false, sequenceState, framingState, captionState };
+  const view = render(<RenderVideo {...props} />);
+  expect(await screen.findByText(/^Saved slots changed since this output\./)).toBeInTheDocument();
+  // Real edits on top are still named.
+  view.rerender(<RenderVideo {...props} captionState={{ ...captionState, content: captionContent({ ...captions, revision: 5, cues: [{ start: 0, end: 1, text: "Bye" }] }) }}
+    framingState={{ ...framingState, saved: { ...framingState.saved, slots: { [kept]: { ...slot, zoom: 1.5 }, [rebuilt]: slot } } }} />);
+  expect(screen.getByText(/^Saved slots, captions, framing changed since this output\./)).toBeInTheDocument();
 });

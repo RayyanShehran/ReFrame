@@ -7,12 +7,12 @@ import { WorkspaceSurface, sections, useWorkspaceNavigation, type Section } from
 import { emptySequence, type SequenceState } from "./sequence-editor";
 import { PlanState } from "./edit-plan";
 import { AudioState, audioModeLabels } from "./audio-choices";
-import { CaptionState } from "./caption-editor";
-import { FramingState, formatLabels } from "./framing-controls";
+import { CaptionState, captionContent, type Track } from "./caption-editor";
+import { FramingState, editable, formatLabels, type Choices } from "./framing-controls";
 import { fontLabel, validFont, type FontBinding } from "./caption-style-controls";
 import { Badge, Banner, Details } from "./ui";
 
-type Spec = { grading?: { settings: { mode: keyof typeof colorModes; revision: number } } | null; recipe_revision: number; edit_plan?: { revision: number } | null; sequence?: { revision: number } | null; audio?: { revision: number; mode: keyof typeof audioModeLabels }; captions?: { revision: number; enabled: boolean; font_binding?: FontBinding; style?: { font_origin?: string } }; framing?: { revision: number; format: keyof typeof formatLabels }; camera_motion?: { revision: number; enabled: boolean } | null };
+type Spec = { grading?: { settings: { mode: keyof typeof colorModes; revision: number } } | null; recipe_revision: number; edit_plan?: { revision: number } | null; sequence?: { revision: number; slots?: { id: string }[] } | null; audio?: { revision: number; mode: keyof typeof audioModeLabels }; captions?: { revision: number; enabled: boolean; font_binding?: FontBinding; style?: { font_origin?: string } }; framing?: { revision: number; format: keyof typeof formatLabels } & Partial<Choices>; camera_motion?: { revision: number; enabled: boolean } | null };
 type Output = { output_id: string; spec: Spec; width: number; height: number; duration_seconds: number; size_bytes: number; font_warnings?: string[] };
 type Operation = MediaOperation & { output: Output | null; spec: Spec | null; outdated: boolean };
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -110,11 +110,24 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   const actionSection = blockers[0]?.section ?? "export";
   const actionLabel = blockers[0]?.message ?? (running || starting ? "View rendering progress" : current ? "Play or download your video" : "Review settings and render");
   useEffect(() => { next?.({ section: actionSection, label: actionLabel }); }, [next, actionSection, actionLabel]);
+  // Moved slots give captions and framing a new revision too, so those are named only when their content differs.
+  const captionsChanged = () => {
+    const track = output?.spec.captions;
+    return track && captionState.content ? captionContent(track as Track) !== captionState.content : true;
+  };
+  const framingChanged = () => {
+    if (!output?.spec.framing || !framingState.saved) return true;
+    const { slots: before = {}, ...was } = editable(output.spec.framing as Choices), { slots: after = {}, ...now } = editable(framingState.saved);
+    const ids = (output.spec.sequence?.slots ?? []).map(s => s.id).filter(id => sequenceState.slots?.some(s => s.id === id));
+    return JSON.stringify([was, ids.map(id => before[id])]) !== JSON.stringify([now, ids.map(id => after[id])]);
+  };
   const changed = output ? [
+    output.spec.sequence && sequenceState.revision !== null && output.spec.sequence.revision !== sequenceState.revision && "slots",
+    grading && (output.spec.grading?.settings.revision ?? 0) !== grading.revision && "color",
     output.spec.recipe_revision !== revision && revision !== null && "color recipe",
     (output.spec.audio?.revision ?? 0) !== audioState.revision && audioState.revision !== null && "audio",
-    (output.spec.captions?.revision ?? 0) !== captionState.revision && captionState.revision !== null && "captions",
-    (output.spec.framing?.revision ?? 0) !== framingState.revision && framingState.revision !== null && "framing",
+    (output.spec.captions?.revision ?? 0) !== captionState.revision && captionState.revision !== null && captionsChanged() && "captions",
+    (output.spec.framing?.revision ?? 0) !== framingState.revision && framingState.revision !== null && framingChanged() && "framing",
     output.spec.edit_plan && planState?.revision != null && output.spec.edit_plan.revision !== planState.revision && "cut plan",
     output.spec.sequence && motion && (output.spec.camera_motion?.revision ?? 0) !== motion.revision && "camera motion",
   ].filter(Boolean) : [];
@@ -122,7 +135,7 @@ export function RenderVideo({ grading, savedStrength, savedValues, projectId, re
   return <><WorkspaceSurface name="preview"><div className="output-monitor" aria-label="Output monitor">
     <p className="eyebrow">Last exported video</p>
     {output ? <><video key={output.output_id} className="rendered-video" controls playsInline preload="metadata" src={`${url}/video`} aria-label={`Rendered video, recipe revision ${output.spec.recipe_revision}`} />
-    <p role="status">{running ? "Rendering replacement…" : outdated ? "Update required · saved settings changed" : "Saved output"} · {output.width} × {output.height} · Captions {output.spec.captions?.enabled ? "on" : "off"}</p><a className="download-link" href={`${url}/download`}>Download MP4</a></> : <p>No exported video yet. Save your settings and render from Export.</p>}
+    <p role="status">{running ? "Rendering replacement…" : outdated ? "Update required · saved settings changed" : "Saved output"} · {output.width} × {output.height} · Captions {output.spec.captions?.enabled ? "on" : "off"}</p><a className="download-link" href={`${url}/download`}>Download MP4</a></> : <p>{operation ? "No exported video yet. Save your settings and render from Export." : error ? "Your last export could not be loaded. Reopen this project to try again." : "Loading your last export…"}</p>}
     <button onClick={() => navigation?.open("export")}>Review & update output</button>
     <p className="hint">Not a live preview. Unsaved edits do not change this video.</p>
     </div></WorkspaceSurface><section className="reference-section" aria-label="Rendered video">

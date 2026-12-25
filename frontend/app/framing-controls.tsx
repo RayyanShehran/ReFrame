@@ -11,14 +11,14 @@ import { Badge, Banner, Details } from "./ui";
 export const formatLabels = { original: "Original", reference: "Reference aspect", portrait: "Portrait", square: "Square", landscape: "Landscape" };
 type Format = keyof typeof formatLabels;
 type SlotChoices = { fit: "automatic" | "fit" | "fill"; horizontal: number; vertical: number; zoom: number; bars: "auto" | "off"; insets?: [number, number, number, number] | null };
-type Choices = { format: Format; fit: "fit" | "fill" | "automatic"; horizontal: number; vertical: number; bars?: "auto" | "off"; slots?: Record<string, SlotChoices> };
+export type Choices = { format: Format; fit: "fit" | "fill" | "automatic"; horizontal: number; vertical: number; bars?: "auto" | "off"; slots?: Record<string, SlotChoices> };
 const automaticSlot: SlotChoices = { fit: "automatic", horizontal: .5, vertical: .5, zoom: 1, bars: "auto" };
 type Picture = { width: number; height: number; png_base64: string };
 type SlotPreview = { edited: Picture; framing_note?: string; framing_revision: number; grading_revision?: number; slot_id?: string; inspected?: string };
 type Settings = Choices & { schema_version: 1; revision: number; canvas?: [number, number] | null; decisions?: Record<string, { insets: number[]; note: string; clip_id?: string; start_frame?: number; end_frame?: number }> };
 type Result = { status: "default" | "ready"; settings: Settings };
 type Geometry = { display_width: number; display_height: number; original_width: number; original_height: number };
-export type FramingState = { ready: boolean; dirty: boolean; busy: boolean; revision: number | null; format?: Format; dimensions?: string; fit?: "fit" | "fill" | "automatic"; refresh?: SlotUpdate };
+export type FramingState = { ready: boolean; dirty: boolean; busy: boolean; revision: number | null; format?: Format; dimensions?: string; fit?: "fit" | "fill" | "automatic"; saved?: Choices; refresh?: SlotUpdate };
 const defaults: Choices = { format: "original", fit: "fit", horizontal: .5, vertical: .5 };
 const sizes = { portrait: [720, 1280], square: [720, 720], landscape: [1280, 720] } as const;
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -44,7 +44,7 @@ function dimensions(choices: Choices, geometry: Geometry | null) {
   return size ? `${size[0]} × ${size[1]}` : undefined;
 }
 
-const editable = (s: Settings): Choices => ({ format: s.format, fit: s.fit, horizontal: s.horizontal, vertical: s.vertical, bars: s.bars ?? "off", slots: s.slots ?? {} });
+export const editable = (s: Choices): Choices => ({ format: s.format, fit: s.fit, horizontal: s.horizontal, vertical: s.vertical, bars: s.bars ?? "off", slots: s.slots ?? {} });
 
 export function FramingControls({ projectId, onState, grading, sequence }: { sequence?: SequenceState; projectId: string; onState: (state: FramingState) => void; grading?: GradingState }) {
   const navigation = useWorkspaceNavigation();
@@ -93,7 +93,7 @@ export function FramingControls({ projectId, onState, grading, sequence }: { seq
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error && cause.name !== "AbortError" ? cause.message : "Request timed out. Reload saved framing before retrying."); }
     finally { if (action.current === controller) { action.current = null; if (!controller.signal.aborted) setBusy(false); } }
   }, [projectId, result, present]);
-  useEffect(() => { onState({ ready: !!result, dirty, busy, revision: result?.settings.revision ?? null, format: result?.settings.format, fit: result?.settings.fit, dimensions: result ? dimensions(result.settings, geometry) : undefined, ...(movedKey === "[]" ? {} : { refresh: { slots: JSON.parse(movedKey), error, run: refresh } }) }); }, [result, dirty, busy, geometry, onState, movedKey, error, refresh]);
+  useEffect(() => { onState({ ready: !!result, dirty, busy, revision: result?.settings.revision ?? null, format: result?.settings.format, fit: result?.settings.fit, saved: result ? editable(result.settings) : undefined, dimensions: result ? dimensions(result.settings, geometry) : undefined, ...(movedKey === "[]" ? {} : { refresh: { slots: JSON.parse(movedKey), error, run: refresh } }) }); }, [result, dirty, busy, geometry, onState, movedKey, error, refresh]);
   const selectedClipId = choice?.clipId;
   const loadGeometry = useCallback(async (signal: AbortSignal) => {
     try {
