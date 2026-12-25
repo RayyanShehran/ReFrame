@@ -79,6 +79,8 @@ it("requires a saved valid recipe and sends only its revision, then restores nat
   fireEvent.click(screen.getByRole("button", { name: "Render video" }));
   expect(await screen.findByLabelText("Rendered video, recipe revision 2")).toHaveAttribute("controls");
   expect(screen.getByRole("link", { name: "Download MP4" })).toHaveAttribute("href", expect.stringContaining(`/outputs/${id}/download`));
+  // In the page itself, a download would ask about unsaved edits although nothing is lost.
+  expect(screen.getByRole("link", { name: "Download MP4" })).toHaveAttribute("target", "_blank");
   view.unmount();
   render(<RenderVideo projectId="project" revision={3} recipeReady dirty={false} busy={false} />);
   expect(await screen.findByText(/Outdated output/)).toBeInTheDocument();

@@ -309,7 +309,7 @@ export function AutomaticMaker() {
       <video controls playsInline preload="metadata" src={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/video`} aria-label="Generated video" />
       {song && !!grid && <Banner tone="info" role="note">No clear beat was found in this song, so the cuts follow a fixed grid: one every {Number(grid.toFixed(2))} s.</Banner>}
       <div className="generate-controls">{confirmations}</div>
-      <div className="result-actions"><a className="button-link" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => showCustomize(true)}>Customize</button>}{generateButton}</div>
+      <div className="result-actions"><a className="button-link" target="_blank" rel="noreferrer" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => showCustomize(true)}>Customize</button>}{generateButton}</div>
       {generateError}
       {!!operation?.notices.length && <details className="result-notices"><summary>About this result</summary><ul>{Array.from(new Set(operation.notices)).map(note => <li key={note}>{note}</li>)}</ul></details>}
     </section>}

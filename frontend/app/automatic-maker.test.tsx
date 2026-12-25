@@ -52,6 +52,7 @@ it("restores the saved generation and playable output without opening Customize"
   await waitFor(()=>expect(screen.getByLabelText("Audio")).toHaveValue("mute"));
   expect(screen.getByLabelText("Captions")).toHaveValue("off");
   expect(screen.getByRole("link",{name:"Download video"})).toHaveAttribute("href",expect.stringContaining("saved-output/download"));
+  expect(screen.getByRole("link",{name:"Download video"})).toHaveAttribute("target","_blank");  // Unsaved edits in the hidden editor must not ask here.
   expect(screen.queryByText("Advanced editor")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Customize"}));
   expect(screen.getByText("Advanced editor")).toBeInTheDocument();
