@@ -425,3 +425,23 @@ it("lists an uploaded clip once, and two clips that share a name as two", async 
   expect(screen.getAllByText("saved")).toHaveLength(2);
   expect(screen.getByText(/^2 of 10/)).toBeInTheDocument();
 });
+
+it("says on a song's result when no clear beat was found and the cuts follow a fixed grid", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  let music: unknown = { mode: "song", every_beats: null, fallback_seconds: 1.08 };
+  vi.stubGlobal("fetch",vi.fn(async (url:string)=> {
+    if(url.endsWith("/clips")) return ok(library(1));
+    if(url.endsWith("/render")) return ok({output:{output_id:"song-output",spec:{sequence:{music}}}});
+    if(url.endsWith("/generation")) return ok({project_id:pid,revision:1,status:"ready",stage:"Rendering",output_id:"song-output",options:null,notices:[],failure_code:null,message:null});
+    if(url.endsWith(pid)) return ok({id:pid,kind:"song",reference:null});
+    return ok([]);
+  }));
+  const view = render(<AutomaticMaker />);
+  expect(await within(await screen.findByLabelText("Your video")).findByText("No clear beat was found in this song, so the cuts follow a fixed grid: one every 1.08 s.")).toBeVisible();
+  view.unmount();
+  music = { mode: "song", every_beats: 2 };
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video");
+  await act(async () => {});
+  expect(screen.queryByText(/No clear beat/)).not.toBeInTheDocument();
+});

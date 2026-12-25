@@ -58,6 +58,8 @@ export function AutomaticMaker() {
   const [reviewTarget, setReviewTarget] = useState<HTMLDivElement | null>(null), [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null), [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [reviewDirty, setReviewDirty] = useState(false), [replaceVerified, setReplaceVerified] = useState(false);
   const [outputId, setOutputId] = useState<string | null>(null);
+  // Seconds between cuts of the shown song video when its song had no clear beat.
+  const [grid, setGrid] = useState<{ output: string; seconds: number } | null>(null);
   // Song projects (kind "song") cut to an uploaded song instead of a reference.
   const [kind, setKind] = useState<"reference" | "song">("reference"), [songFile, setSongFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<{ url: string; state: "checking" | "ready" | "failed"; title?: string | null; author?: string | null } | null>(null);
@@ -146,6 +148,15 @@ export function AutomaticMaker() {
     if (operation.options) { setAudio(operation.options.audio); setCaptionMode(operation.options.captions); setAllowReuse(operation.options.allow_reused_ranges); }
     if (operation.output_id) setOutputId(operation.output_id);
   }, [operation?.revision, operation?.status, operation?.output_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (kind !== "song" || !projectId || !outputId) return;
+    const controller = new AbortController();
+    void clipRequest(projectId, "/render", undefined, controller.signal).then(render => {
+      const seconds = render.output?.output_id === outputId ? render.output.spec?.sequence?.music?.fallback_seconds : null;
+      if (!controller.signal.aborted) setGrid(seconds ? { output: outputId, seconds } : null);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [kind, projectId, outputId]);
   // Optional title/creator preview for a new project's link: debounced, aborted on any change and
   // shown only for the link it was fetched for. A failure is a hint; it never blocks Generate.
   const previewUrl = !projectId && !running && kind === "reference" && /^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//i.test(link.trim()) ? link.trim() : "";
@@ -266,6 +277,7 @@ export function AutomaticMaker() {
     {showResult && <section ref={resultNode} className="automatic-result" aria-label="Your video"><h2>Your video</h2>
       {operation?.status !== "ready" && <p className="hint">Your previous video stays available until a replacement succeeds.</p>}
       <video controls playsInline preload="metadata" src={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/video`} aria-label="Generated video" />
+      {grid?.output === outputId && <Banner tone="info" role="note">No clear beat was found in this song, so the cuts follow a fixed grid: one every {Number(grid.seconds.toFixed(2))} s.</Banner>}
       <div className="generate-controls">{confirmations}</div>
       <div className="result-actions"><a className="button-link" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => { setCustomizeMounted(true); setCustomize(true); }}>Customize</button>}{generateButton}</div>
       {generateError}
