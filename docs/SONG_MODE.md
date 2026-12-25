@@ -103,7 +103,8 @@ instead of failing the whole transcription (renders benefit too).
   2 typical slots is split the same way (`music.intro_slots` counts only the intro's).
 - **No clear beat.** A song without clear beats cuts on a fixed grid: the style's beats (1, 2 or
   4; strong 4, energy 2) at the estimated tempo when its pulse strength is at least 0.3, else
-  every 1.0 s. Cuts shows "No clear beat: cutting every X s" (`music.fallback_seconds`). Reference
+  every 1.0 s. Cuts shows "No clear beat: cutting every X s" (`music.fallback_seconds`), and
+  so does the result page. Reference
   projects never get invented beats.
 - **Output.** The trimmed part, else the song's first 120 s, or the whole song when shorter. Cuts
   are not snapped: they are already on the song's beats (or its grid) and the song plays from the

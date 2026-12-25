@@ -396,3 +396,95 @@ it.each([[false, "smooth"], [true, "auto"]])("brings the progress and then the v
     await waitFor(() => expect(scrolls).toEqual([`progress-panel ${behavior}`, `automatic-result ${behavior}`]), { timeout: 4000 });
   } finally { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); }
 }, 15000);
+
+it("lists an uploaded clip once, and two clips that share a name as two", async () => {
+  window.history.replaceState(null,"","/");
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(()=>"blob:fixture"), revokeObjectURL: vi.fn() }));
+  let count = 0, running = false;
+  const named = () => { const saved = library(count); return { ...saved, clips: saved.clips.map(c => ({ ...c, name: "clip.mp4" })) }; };
+  class Upload {
+    upload = { onprogress: null }; status=200; responseText=""; onload: (()=>void)|null=null;
+    open() {} abort() {}
+    send() { count++; this.responseText=JSON.stringify(named()); queueMicrotask(()=>this.onload?.()); }
+  }
+  vi.stubGlobal("XMLHttpRequest", Upload);
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit={}) => {
+    if (url.endsWith("/clips")) return ok(named());
+    if (url.endsWith("/generation")) { if (options.method==="POST") running=true; return ok({project_id:pid,revision:1,operation_id:null,status:running?"running":"idle",stage:running?"Reading reference":null,output_id:null,notices:[],options:null,message:null,failure_code:null}); }
+    if (options.method==="POST") return ok({id:pid,name:"My ReFrame video",reference:{canonical_url:"https://www.tiktok.com/@fixture/video/6718335390845095173"}});
+    return ok([]);
+  }));
+  render(<AutomaticMaker />);
+  await waitFor(()=>expect(screen.getByLabelText("Choose your clips")).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Choose your clips"),{target:{files:[new File(["one"],"clip.mp4"),new File(["two!"],"clip.mp4")]}});
+  expect(screen.getAllByText("clip.mp4")).toHaveLength(2);
+  fireEvent.change(screen.getByLabelText("TikTok reference link"),{target:{value:"https://www.tiktok.com/@fixture/video/6718335390845095173"}});
+  fireEvent.click(screen.getByRole("button",{name:"Generate video"}));
+  await screen.findByText("Reading reference");
+  expect(screen.getAllByText("clip.mp4")).toHaveLength(2);
+  expect(screen.getAllByText("saved")).toHaveLength(2);
+  expect(screen.getByText(/^2 of 10/)).toBeInTheDocument();
+  // Their pictures are what tells the two apart.
+  expect(screen.getAllByLabelText("Thumbnail: clip.mp4")).toHaveLength(2);
+});
+
+it("says on a song's result when no clear beat was found and the cuts follow a fixed grid", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  let music: unknown = { mode: "song", every_beats: null, fallback_seconds: 1.08 };
+  vi.stubGlobal("fetch",vi.fn(async (url:string)=> {
+    if(url.endsWith("/clips")) return ok(library(1));
+    if(url.endsWith("/render")) return ok({output:{output_id:"song-output",spec:{sequence:{music}}}});
+    if(url.endsWith("/generation")) return ok({project_id:pid,revision:1,status:"ready",stage:"Rendering",output_id:"song-output",options:null,notices:[],failure_code:null,message:null});
+    if(url.endsWith(pid)) return ok({id:pid,kind:"song",reference:null});
+    return ok([]);
+  }));
+  const view = render(<AutomaticMaker />);
+  expect(await within(await screen.findByLabelText("Your video")).findByText("No clear beat was found in this song, so the cuts follow a fixed grid: one every 1.08 s.")).toBeVisible();
+  view.unmount();
+  music = { mode: "song", every_beats: 2 };
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video");
+  await act(async () => {});
+  expect(screen.queryByText(/No clear beat/)).not.toBeInTheDocument();
+});
+
+const saved = (status = 200) => vi.fn(async (url:string)=> {
+  if(url.endsWith("/clips")) return ok(library(1));
+  if(url.endsWith("/render")) return ok({output:{output_id:"saved-output"}});
+  if(url.endsWith("/generation")) return ok({project_id:pid,revision:1,status:"ready",stage:"Rendering",output_id:"saved-output",options:null,notices:[],failure_code:null,message:null});
+  if(url.endsWith(pid)) return status===200 ? ok({id:pid,reference:{canonical_url:"https://www.tiktok.com/@fixture/video/6718335390845095173"}}) : { ok:false, status, json: async()=>({error:{code:"project_not_found",message:"This project was not found."}}) } as Response;
+  return ok([]);
+});
+const back = async () => { const moved = new Promise(resolve => window.addEventListener("popstate", resolve, { once: true })); window.history.back(); await act(async () => { await moved; }); };
+
+it("stays in Customize after a reload, and Back closes it without losing a draft", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  vi.stubGlobal("fetch",saved());
+  const view = render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  expect(window.location.search).toBe(`?project=${pid}&edit=cuts`);
+  view.unmount();
+  render(<AutomaticMaker />);
+  expect(await screen.findByText("Advanced editor")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Custom caption draft"),{target:{value:"Unsaved"}});
+  await back();
+  expect(window.location.search).toBe(`?project=${pid}`);
+  expect(screen.getByText("Advanced editor")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  expect(screen.getByLabelText("Custom caption draft")).toHaveValue("Unsaved");
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  expect(window.location.search).toBe(`?project=${pid}`);
+  await back();
+  expect(screen.getByText("Advanced editor")).toBeVisible();
+});
+
+it("starts clean when the project of a reloaded Customize was deleted", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}&edit=captions`);
+  vi.stubGlobal("fetch",saved(404));
+  render(<AutomaticMaker />);
+  expect(await screen.findByText("This project was not found.")).toBeInTheDocument();
+  expect(window.location.search).toBe("");
+  expect(screen.queryByText("Advanced editor")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("TikTok reference link")).toBeEnabled();
+});

@@ -16,10 +16,12 @@ type CueAppearance = { style: CaptionStyle; animation: Animation; font_binding: 
 type Cue = { start: number; end: number; text: string; appearance?: CueAppearance };
 type DraftCue = { start: string; end: string; text: string; appearance?: CueAppearance };
 type Style = CaptionStyle;
-type Track = { schema_version: 1 | 2; revision: number; enabled: boolean; cues: Cue[]; style: Style; animation: Animation; provenance: "manual" | "srt_import" | "automatic_transcription" | "automatic_reference" | "generated_output_audio";
+export type Track = { schema_version: 1 | 2; revision: number; enabled: boolean; cues: Cue[]; style: Style; animation: Animation; provenance: "manual" | "srt_import" | "automatic_transcription" | "automatic_reference" | "generated_output_audio";
   font_binding?: FontBinding; automatic_proposal_id?: string | null; timeline: { mode: Mode; plan_revision: number | null; sequence_revision?: number | null; duration_seconds: number } | null };
 type Result = { status: "default" | "ready" | "stale"; track: Track; message: string | null; whole_duration_seconds: number | null; font_available?: boolean; font_warnings?: string[] };
-export type CaptionState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; enabled: boolean; mode: Mode | null; planRevision: number | null; sequenceRevision?: number | null };
+export type CaptionState = { revision: number | null; ready: boolean; dirty: boolean; busy: boolean; enabled: boolean; mode: Mode | null; planRevision: number | null; sequenceRevision?: number | null; content?: string };
+/** What a saved track shows, without its revision and slot binding: equal for a track that only followed its slots. */
+export const captionContent = (t: Track) => JSON.stringify([t.enabled, t.timeline?.mode ?? null, t.cues, readStyle(t.style), readAnimation(t.animation)]);
 const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 const defaults: Style = defaultStyle;
 const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 120;
@@ -90,8 +92,8 @@ export function CaptionEditor({ projectId, planState, sequenceState = emptySeque
   const boundMode = track?.timeline?.mode ?? null, boundPlan = track?.timeline?.plan_revision ?? null;
   const boundSequence = track?.timeline?.sequence_revision ?? null;
   const ready = !!track && (!track.enabled || (result?.status !== "stale" && (boundMode !== "cuts" || (planState.ready && planState.revision === boundPlan)) && (boundMode !== "sequence" || (sequenceState.ready && sequenceState.revision === boundSequence))));
-  const savedEnabled = track?.enabled ?? false;
-  useEffect(() => { onState({ revision, ready, dirty, busy: busy || proposalBusy || fontBusy || matchBusy || motionBusy, enabled: savedEnabled, mode: boundMode, planRevision: boundPlan, sequenceRevision: boundSequence }); }, [onState, revision, ready, dirty, busy, proposalBusy, fontBusy, matchBusy, motionBusy, savedEnabled, boundMode, boundPlan, boundSequence]);
+  const savedEnabled = track?.enabled ?? false, content = track && captionContent(track);
+  useEffect(() => { onState({ revision, ready, dirty, busy: busy || proposalBusy || fontBusy || matchBusy || motionBusy, enabled: savedEnabled, mode: boundMode, planRevision: boundPlan, sequenceRevision: boundSequence, content }); }, [onState, revision, ready, dirty, busy, proposalBusy, fontBusy, matchBusy, motionBusy, savedEnabled, boundMode, boundPlan, boundSequence, content]);
   const disablingAutomatic = provenance === "automatic_transcription" && !enabled && !!track?.revision;
   const duration = disablingAutomatic ? track?.timeline?.duration_seconds ?? null : mode === "sequence" ? sequenceState.duration ?? null : mode === "cuts" ? planState.duration ?? null : result?.whole_duration_seconds ?? null;
   const needsRebind = !disablingAutomatic && !!track?.revision && ((result?.status === "stale" && result.font_available !== false) || mode !== boundMode || (mode === "cuts" && boundPlan !== planState.revision) || (mode === "sequence" && boundSequence !== sequenceState.revision));

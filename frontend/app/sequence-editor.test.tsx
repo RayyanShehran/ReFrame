@@ -97,3 +97,27 @@ it("opens a schema 2 sequence (slots follow every pacing cut) and rejects unknow
   render(<SequenceEditor projectId="project" onState={vi.fn()} />);
   expect(await screen.findByText("Invalid sequence response.")).toBeInTheDocument();
 });
+
+it("says how long a slot is black and previews it black there", async () => {
+  const dark = slots.map((s, i) => i === 0 ? { ...s, black_in: 6 } : i === 2 ? { ...s, duration_frames: 36, source_end_frame: 36, black_out: 23 } : s);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ok(url.endsWith("/clips") ? library : { ...saved, sequence: { ...saved.sequence, slots: dark, output_frames: 96 } })));
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const onState = vi.fn();
+  render(<SequenceEditor projectId="project" onState={onState} />);
+  expect(await screen.findByRole("button", { name: "Slot 1 · 1.000 s · Camera A · Starts in black for 0.20 s" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Slot 2 · 1.000 s · Camera B" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Slot 3 · 1.200 s · Camera A · Ends in black for 0.77 s" }));
+  expect(screen.getByText(/^Ends in black for 0\.77 s, as in the reference\./)).toBeInTheDocument();
+  const video = screen.getByLabelText("Selected source video") as HTMLVideoElement;
+  const at = (frame: number) => { video.currentTime = frame / 30; fireEvent.timeUpdate(video); return video.dataset.black === "true"; };
+  // Looking through the clip by hand always shows the footage.
+  expect(at(20)).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Preview selected range" }));
+  expect([at(5), at(12.5), at(13), at(30)]).toEqual([false, false, true, true]);
+  // It stops at the end of the range, still black.
+  expect(at(36)).toBe(true);
+  expect(at(20)).toBe(false);
+  // A shorter slot keeps at least 3 frames of footage, as saving does.
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Slot duration (seconds)" }), { target: { value: "0.5" } });
+  expect(screen.getByText(/^Ends in black for 0\.40 s/)).toBeInTheDocument();
+});

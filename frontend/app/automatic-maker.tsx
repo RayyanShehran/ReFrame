@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiBase, clipRequest, footageRejection, readLibrary, type Library } from "./clip-library";
 import { FootagePicker } from "./clip-upload";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { AutomaticCaptionReview, type CaptionReview } from "./automatic-caption-review";
 import { Workspace } from "./workspace";
 import { AppHeader } from "./app-header";
+import { addressSection, type Section } from "./guided-workspace";
 import { DeleteProject, projectDetail } from "./delete-project";
 import { Badge, Banner, Button, ProgressSteps } from "./ui";
 import { fetchReference } from "./reference-selection";
@@ -19,7 +20,7 @@ const SONG_STAGES = ["Finding the beats", "Choosing your clips", "Reading lyrics
 
 type Options = { audio: "reference" | "original" | "mix" | "mute"; captions: "reference" | "output_audio" | "off"; allow_reused_ranges: boolean; matching_mode?: "subject_aware" | "measurements" };
 type Generation = MediaOperation & { project_id: string; revision: number; operation_id: string | null; stage: string | null; output_id: string | null; notices: string[]; options: Options | null; caption_review?: CaptionReview | null };
-type Item = { id: string; file: File; url: string; status: "pending" | "uploading" | "succeeded" | "failed"; progress: number; error: string };
+type Item = { id: string; file: File; url: string; status: "pending" | "uploading" | "failed"; progress: number; error: string };
 type SavedProject = { id: string; name: string; kind?: "reference" | "song"; reference: { canonical_url: string } | null; status?: "active" | "deleting"; created_at?: string };
 function parse(value: unknown): Generation {
   const g = value as Generation;
@@ -48,16 +49,26 @@ function upload(projectId: string, file: File, signal: AbortSignal, progress: (v
     xhr.send(body);
   });
 }
+/** Put Customize's open section in the address, or take it out when Customize is closed. */
+function setAddress(section: Section | null, method: "pushState" | "replaceState") {
+  const url = new URL(window.location.href);
+  if (section) url.searchParams.set("edit", section); else url.searchParams.delete("edit");
+  window.history[method](null, "", url);
+}
 export function AutomaticMaker() {
   const [projectId, setProjectId] = useState<string | null>(null), [projects, setProjects] = useState<SavedProject[]>([]);
   const [link, setLink] = useState(""), [audio, setAudio] = useState<Options["audio"]>("reference"), [captionMode, setCaptionMode] = useState<Options["captions"]>("reference");
   const [library, setLibrary] = useState<Library | null>(null), [queue, setQueue] = useState<Item[]>([]);
+  // Local pictures of the clips uploaded on this page, by saved clip id.
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [customize, setCustomize] = useState(false);
   const [allowReuse, setAllowReuse] = useState(false), [replace, setReplace] = useState(false), [needsReplace, setNeedsReplace] = useState(false);
   const [customizeMounted, setCustomizeMounted] = useState(false), [acceptPartial, setAcceptPartial] = useState(false);
   const [reviewTarget, setReviewTarget] = useState<HTMLDivElement | null>(null), [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null), [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [reviewDirty, setReviewDirty] = useState(false), [replaceVerified, setReplaceVerified] = useState(false);
   const [outputId, setOutputId] = useState<string | null>(null);
+  // Seconds between cuts of the shown song video when its song had no clear beat.
+  const [grid, setGrid] = useState<{ output: string; seconds: number } | null>(null);
   // Song projects (kind "song") cut to an uploaded song instead of a reference.
   const [kind, setKind] = useState<"reference" | "song">("reference"), [songFile, setSongFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<{ url: string; state: "checking" | "ready" | "failed"; title?: string | null; author?: string | null } | null>(null);
@@ -72,6 +83,13 @@ export function AutomaticMaker() {
   const generation = useMediaOperation(projectId ?? "", "generation", parse, 1200);
   const operation = generation.operation?.project_id === projectId ? generation.operation : null;
   const running = busy || operation?.status === "running";
+  // The section the editor shows, also while Customize is closed; null until the editor has loaded.
+  const section = useRef<Section | null>(null);
+  const onSection = useCallback((value: Section) => { section.current = value; if (addressSection()) setAddress(value, "replaceState"); }, []);
+  function showCustomize(value: boolean) {
+    if (value) setCustomizeMounted(true);
+    setCustomize(value); setAddress(value ? section.current ?? "cuts" : null, "pushState");
+  }
   function update(value: Item[]) { items.current = value; setQueue(value); }
   function mark(id: string, values: Partial<Item>) { update(items.current.map(item => item.id === id ? { ...item, ...values } : item)); }
   function files(selected: File[]) {
@@ -93,14 +111,15 @@ export function AutomaticMaker() {
       try { await request(`/${encodeURIComponent(old)}/generation/cancel`, AbortSignal.timeout(10000), {}); }
       catch { setPageError("Could not confirm cancellation. Retry before switching projects."); return; }
     }
-    follow.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
-    for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]);
-    if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
+    follow.current = null; section.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
+    for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]); setThumbnails({});
+    if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); url.searchParams.delete("edit"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
     if (!id) { setLink(""); setAudio("reference"); setCaptionMode("reference"); setKind("reference"); setSongFile(null); return; }
     try {
       const [saved, retained, render] = await Promise.all([request(`/${id}`, AbortSignal.timeout(10000)), clipRequest(id, "/clips"), clipRequest(id, "/render")]);
       if (currentId.current !== id) return;
       setKind(saved.kind === "song" ? "song" : "reference"); setLink(saved.reference?.canonical_url ?? ""); setLibrary(readLibrary(retained)); setOutputId(render.output?.output_id ?? null);
+      if (addressSection()) { setCustomizeMounted(true); setCustomize(true); }
     } catch (cause) {
       if (currentId.current !== id) return;
       if (cause instanceof Error && "code" in cause && cause.code === "project_not_found") void open(null, true, true);
@@ -127,7 +146,13 @@ export function AutomaticMaker() {
     void request("", controller.signal).then(value => { if (!controller.signal.aborted) setProjects(value); }).catch(() => {});
     const id = new URLSearchParams(window.location.search).get("project");
     void Promise.resolve().then(() => { if (!controller.signal.aborted) return open(id, false); });
-    const restore = () => { void open(new URLSearchParams(window.location.search).get("project"), false); };
+    const restore = () => {
+      const id = new URLSearchParams(window.location.search).get("project"), shown = addressSection();
+      if (!id || id !== currentId.current) { void open(id, false); return; }
+      // The same project: Back or Forward only closed or opened Customize, which keeps its drafts.
+      if (shown) { setCustomizeMounted(true); setAddress(section.current ?? shown, "replaceState"); }
+      setCustomize(!!shown);
+    };
     window.addEventListener("popstate", restore);
     const ownedUrls = urls.current;
     return () => { controller.abort(); action.current?.abort(); window.removeEventListener("popstate", restore); for (const url of ownedUrls) URL.revokeObjectURL(url); };
@@ -141,6 +166,15 @@ export function AutomaticMaker() {
     if (operation.options) { setAudio(operation.options.audio); setCaptionMode(operation.options.captions); setAllowReuse(operation.options.allow_reused_ranges); }
     if (operation.output_id) setOutputId(operation.output_id);
   }, [operation?.revision, operation?.status, operation?.output_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (kind !== "song" || !projectId || !outputId) return;
+    const controller = new AbortController();
+    void clipRequest(projectId, "/render", undefined, controller.signal).then(render => {
+      const seconds = render.output?.output_id === outputId ? render.output.spec?.sequence?.music?.fallback_seconds : null;
+      if (!controller.signal.aborted) setGrid(seconds ? { output: outputId, seconds } : null);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [kind, projectId, outputId]);
   // Optional title/creator preview for a new project's link: debounced, aborted on any change and
   // shown only for the link it was fetched for. A failure is a hint; it never blocks Generate.
   const previewUrl = !projectId && !running && kind === "reference" && /^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//i.test(link.trim()) ? link.trim() : "";
@@ -191,7 +225,11 @@ export function AutomaticMaker() {
       const rejected = footageRejection(item.file, retained.clips.length, retained.total_bytes);
       if (rejected) { mark(item.id, { status: "failed", error: rejected }); continue; }
       mark(item.id, { status: "uploading", progress: 0 });
-      try { retained = await upload(id, item.file, controller.signal, value => mark(item.id, { progress: value })); if (controller.signal.aborted) return false; mark(item.id, { status: "succeeded", progress: 100 }); setLibrary(retained); }
+      const known = new Set(retained.clips.map(c => c.id));
+      try { retained = await upload(id, item.file, controller.signal, value => mark(item.id, { progress: value })); if (controller.signal.aborted) return false; 
+        // The saved clip replaces its queue entry and keeps its picture.
+        const clip = retained.clips.find(c => !known.has(c.id)); if (clip) setThumbnails(all => ({ ...all, [clip.id]: item.url }));
+        update(items.current.filter(value => value.id !== item.id)); setLibrary(retained); }
       catch (cause) { if (controller.signal.aborted) return false; mark(item.id, { status: "failed", error: cause instanceof Error ? cause.message : "Upload failed." }); }
     }
     if (controller.signal.aborted || currentId.current !== id) return false;
@@ -223,7 +261,7 @@ export function AutomaticMaker() {
       const id = projectId ?? await newSongProject(controller);
       if (!id) return;
       if (!await saveClips(id, controller)) return;
-      setCustomizeMounted(true); setCustomize(true);
+      showCustomize(true);
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "The song project could not be saved."); }
     finally { if (action.current === controller) { action.current = null; setBusy(false); } }
   }
@@ -256,13 +294,14 @@ export function AutomaticMaker() {
           <button aria-label={`Delete ${project.name}`} disabled={removing} onClick={() => { setDeleteError(""); setDeleting(project); }}>Delete</button></div>
         {deleting?.id === project.id && <DeleteProject project={project} busy={removing} error={deleteError} onConfirm={() => void remove(project)} onCancel={() => setDeleting(null)} />}
       </li>)}</ul></details>}
-      actions={customize ? <><Button variant="ghost" onClick={() => setCustomize(false)}>Close Customize</Button><div className="header-action-slot" ref={setActionTarget} /></> : <button onClick={() => void open(null)}>New video</button>} />
+      actions={customize ? <><Button variant="ghost" onClick={() => showCustomize(false)}>Close Customize</Button><div className="header-action-slot" ref={setActionTarget} /></> : <button onClick={() => void open(null)}>New video</button>} />
     <div className="page-title"><h1>{projectId ? projectName : "New video"}</h1><p>{song ? "Your song’s beats set the cuts and the song is the audio. Generate makes the video; Customize trims the song and changes the cuts or subtitles." : projectId ? "Change your clips or choices, then generate again." : "Paste a TikTok reference, add your clips, then generate."}</p></div>
     {showResult && <section ref={resultNode} className="automatic-result" aria-label="Your video"><h2>Your video</h2>
       {operation?.status !== "ready" && <p className="hint">Your previous video stays available until a replacement succeeds.</p>}
       <video controls playsInline preload="metadata" src={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/video`} aria-label="Generated video" />
+      {grid?.output === outputId && <Banner tone="info" role="note">No clear beat was found in this song, so the cuts follow a fixed grid: one every {Number(grid.seconds.toFixed(2))} s.</Banner>}
       <div className="generate-controls">{confirmations}</div>
-      <div className="result-actions"><a className="button-link" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => { setCustomizeMounted(true); setCustomize(true); }}>Customize</button>}{generateButton}</div>
+      <div className="result-actions"><a className="button-link" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => showCustomize(true)}>Customize</button>}{generateButton}</div>
       {generateError}
       {!!operation?.notices.length && <details className="result-notices"><summary>About this result</summary><ul>{Array.from(new Set(operation.notices)).map(note => <li key={note}>{note}</li>)}</ul></details>}
     </section>}
@@ -299,9 +338,9 @@ export function AutomaticMaker() {
             <span>{item.file.name}<small>{item.status}{item.status === "uploading" ? ` · ${item.progress}% uploaded` : ""}</small></span>
             {item.error && <p role="alert">{item.error}</p>}
             {item.status === "failed" && <button disabled={!!running} onClick={() => mark(item.id, { status: "pending", error: "" })}>Retry {item.file.name}</button>}
-            {item.status !== "succeeded" && <button disabled={!!running} onClick={() => { if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); } update(items.current.filter(value => value.id !== item.id)); }}>Remove {item.file.name}</button>}
+            <button disabled={!!running} onClick={() => { if (item.url) { URL.revokeObjectURL(item.url); urls.current.delete(item.url); } update(items.current.filter(value => value.id !== item.id)); }}>Remove {item.file.name}</button>
           </li>)}
-          {library?.clips.map(clip => <li key={clip.id} className="saved-clip"><span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
+          {library?.clips.map(clip => <li key={clip.id} className="saved-clip">{thumbnails[clip.id] && <video src={thumbnails[clip.id]} preload="metadata" muted aria-label={`Thumbnail: ${clip.name}`} />}<span>{clip.name}<small>{clip.available ? "saved" : "unavailable"}</small></span></li>)}
           <li className="clip-add"><span className="clip-add-title">Add clips</span><FootagePicker actionLabel={generateLabel} label="Choose your clips" disabled={!!running} onFilesSelected={files} /></li></ul>
           <p className="hint">MP4 or MOV, up to 100 MiB each.{song ? "" : " You can add clips before the link."}</p>
         </li>
@@ -326,7 +365,7 @@ export function AutomaticMaker() {
       </li>)}</ul></section>}
     {operation?.status === "ready" && !!operation.caption_review?.unreadable_samples && !!operation.caption_review?.cues.length && <details><summary>Saved caption reading — incomplete</summary><p>These detected words were retained for review. Check the saved caption mode for this video.</p><ul>{operation.caption_review.cues.map((cue, i) => <li key={i}>{cue.start.toFixed(2)}–{cue.end.toFixed(2)}: {cue.text}</li>)}</ul></details>}
     {projectId && operation?.caption_review && <AutomaticCaptionReview portalTarget={customize ? reviewTarget : null} key={`${projectId}:${operation.revision}:${operation.status}`} projectId={projectId} revision={operation.revision} review={operation.caption_review} disabled={!!running} onSaved={generation.refresh} onDirty={setReviewDirty}>{(!!operation.caption_review.verified_cues?.length || !!operation.caption_review.corrected_cues?.length) && <label><input type="checkbox" checked={replaceVerified} disabled={!!running || reviewDirty} onChange={e => setReplaceVerified(e.target.checked)} /> Replace my verified or corrected cues on the next retry</label>}{customize && <div className="caption-recovery"><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "reference", false, operation?.options?.audio ?? audio)}>Retry caption reading</button><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "off", false, operation?.options?.audio ?? audio)}>Continue without captions</button></div>}</AutomaticCaptionReview>}
-    {!outputId && projectId && !customize && <button onClick={() => { setCustomizeMounted(true); setCustomize(true); }}>Customize</button>}
-    {customizeMounted && <div hidden={!customize}><Workspace key={projectId} onCaptionReviewTarget={setReviewTarget} headerMenuTarget={customize ? menuTarget : null} headerActionTarget={customize ? actionTarget : null} captionReviewDirty={reviewDirty} captionReviewIssues={operation?.caption_review?.unreadable_samples ?? 0} onProjectChange={id => void open(id)} onDeleted={forget} /></div>}
+    {!outputId && projectId && !customize && <button onClick={() => showCustomize(true)}>Customize</button>}
+    {customizeMounted && <div hidden={!customize}><Workspace key={projectId} onCaptionReviewTarget={setReviewTarget} headerMenuTarget={customize ? menuTarget : null} headerActionTarget={customize ? actionTarget : null} captionReviewDirty={reviewDirty} captionReviewIssues={operation?.caption_review?.unreadable_samples ?? 0} onProjectChange={id => void open(id)} onDeleted={forget} onSection={onSection} /></div>}
   </div>;
 }

@@ -6,6 +6,11 @@ import { Badge, Banner, Button } from "./ui";
 
 export const sections = { reference: "Reference", footage: "Media", cuts: "Cuts", style: "Color", captions: "Captions", audio: "Audio", framing: "Framing", export: "Export" };
 export type Section = keyof typeof sections;
+/** The section Customize is open on, kept in the address (`edit`) so that a reload stays there. */
+export function addressSection(): Section | null {
+  const value = new URLSearchParams(window.location.search).get("edit");
+  return value && Object.hasOwn(sections, value) ? value as Section : null;
+}
 // 24 px stroke icons for the section rail (decorative; each button keeps its text label).
 const icons: Record<Section, string> = {
   reference: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
@@ -42,11 +47,12 @@ export function WorkspaceSurface({ name, children }: { name: "preview" | "strip"
 }
 /** The Customize editor: section rail, stage (preview and slot strip) and inspector. Inside the
  * automatic maker it also fills two header slots: a Working badge and a "Render video" shortcut. */
-export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song = false, headerStatusTarget = null, headerActionTarget = null, children }: { hasFootage: boolean; footageUnavailable?: boolean; song?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; children: ReactNode }) {
+export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song = false, headerStatusTarget = null, headerActionTarget = null, onSection, children }: { hasFootage: boolean; footageUnavailable?: boolean; song?: boolean; headerStatusTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; onSection?: (section: Section) => void; children: ReactNode }) {
   // A song project has no reference: its first section holds the song, and Color does not apply.
   const shown = Object.entries(song ? { ...sections, reference: "Song", captions: "Subtitles" } : sections).filter(([key]) => !song || key !== "style") as [Section, string][];
   const label = (section: Section) => song && section === "reference" ? "Song" : song && section === "captions" ? "Subtitles" : sections[section];
-  const [active, setActive] = useState<Section>("cuts");
+  const [active, setActive] = useState<Section>(() => shown.find(([key]) => key === addressSection())?.[0] ?? "cuts");
+  useEffect(() => { onSection?.(active); }, [onSection, active]);
   const [slotSelection, setSlotSelection] = useState<Selection | null>(null), [cueSelection, setCueSelection] = useState<Selection | null>(null);
   const [colorSelection, setColorSelection] = useState<Selection | null>(null);
   const selection = active === "captions" ? cueSelection : active === "style" ? colorSelection ?? slotSelection : active === "cuts" ? slotSelection : null;
