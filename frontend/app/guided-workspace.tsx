@@ -32,6 +32,15 @@ export function useWorkspaceReport(key: string, section: Section, state: Report[
   useEffect(() => { report?.(key, { section, state, message, dirty }); }, [report, key, section, state, message, dirty]);
   useEffect(() => () => report?.(key, null), [report, key]);
 }
+/** The browser's own question before the tab is closed or reloaded, while there are unsaved edits. */
+export function useLeaveWarning(unsaved: boolean) {
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
+}
 const SectionContext = createContext<Section | null>(null);
 export function WorkspaceSection({ section, children }: { section: Section; children: ReactNode }) {
   const workspace = useContext(Context);
@@ -98,6 +107,7 @@ export function GuidedWorkspace({ hasFootage, footageUnavailable = false, song =
   }
   const working = Object.entries(reports).filter(([, value]) => value.state === "Working");
   const unsaved = shown.filter(([key]) => Object.values(reports).some(value => value.dirty && value.section === key)).map(([, name]) => name);
+  useLeaveWarning(unsaved.length > 0);
   const activeDirty = Object.values(reports).some(value => value.dirty && value.section === active);
   return <Context.Provider value={{ rendered: onRendered, unsaved, active, open, report, next: setAction, selection, select, preview, strip, footer }}>
     {headerStatusTarget && !!working.length && createPortal(<Badge state="working" />, headerStatusTarget)}

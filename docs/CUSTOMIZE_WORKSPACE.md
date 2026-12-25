@@ -27,7 +27,8 @@ Desktop (1440px) has navigation, monitor/strip and a separately scrolling inspec
 
 The address holds the project and, while Customize is open, its section:
 `?project=<id>&edit=<section>`. A reload opens the same section. Unsaved edits are not kept over a
-reload. Opening Customize adds a step to the browser history, so Back closes it and Forward opens it
+reload, so the browser asks first while there are any (`useLeaveWarning` in
+`guided-workspace.tsx`). A panel that reports `dirty` is covered; any other draft calls the hook itself. Opening Customize adds a step to the browser history, so Back closes it and Forward opens it
 again with its drafts; changing section replaces the address and adds no step. An unknown section
 shows the result page, a section this kind of project does not have opens Cuts, and a deleted
 project gives a clean start with a message.

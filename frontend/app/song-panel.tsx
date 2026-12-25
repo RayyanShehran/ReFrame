@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { apiBase, clipRequest } from "./clip-library";
-import { useWorkspaceReport } from "./guided-workspace";
+import { useLeaveWarning, useWorkspaceReport } from "./guided-workspace";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { Badge, Banner, Button } from "./ui";
 
@@ -86,6 +86,7 @@ function SongTrim({ projectId, song, hasBeats, onSaved }: { projectId: string; s
   const [start, end] = draft, length = song.duration_seconds;
   const changed = Math.abs(start - saved[0]) > 0.0005 || Math.abs(end - saved[1]) > 0.0005;
   const trimmed = song.trim_start_seconds != null;
+  useLeaveWarning(changed);
   // Moving one end keeps the part between 1 s and 120 s long by moving the other.
   function move(which: 0 | 1, value: number) {
     setDraft(([a, b]) => which === 0

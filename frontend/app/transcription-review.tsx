@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MediaOperation, useMediaOperation } from "./use-media-operation";
+import { useLeaveWarning } from "./guided-workspace";
 import { Badge, Banner } from "./ui";
 
 type Cue = { start: number; end: number; text: string };
@@ -42,12 +43,15 @@ export function TranscriptionReview({ projectId, revision, hasText, draftToken, 
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [acting, setActing] = useState(false), [actionError, setActionError] = useState("");
   const [lyrics, setLyrics] = useState<string | null>(null);
+  // The cues last handed to the caption editor, which looks after them from there.
+  const [applied, setApplied] = useState<Draft[] | null>(null);
   const action = useRef<AbortController | null>(null);
   useEffect(() => () => action.current?.abort(), []);
   useEffect(() => { onBusy(acting); }, [acting, onBusy]);
   const proposal = operation?.operation_id !== discarded ? operation?.proposal : null;
   const id = operation?.operation_id ?? "";
-  const cues = draft?.id === id ? draft.cues : (proposal?.cues ?? []).map(c => ({ ...c, start: String(c.start), end: String(c.end) }));
+  const proposed: Draft[] = (proposal?.cues ?? []).map(c => ({ ...c, start: String(c.start), end: String(c.end) }));
+  const cues = draft?.id === id ? draft.cues : proposed;
   const numeric = cues.map(c => ({ ...c, start: Number(c.start), end: Number(c.end) }));
   const invalid = !proposal || !numeric.length || cues.some(c => !c.start.trim() || !c.end.trim()) || !valid(numeric, durationOf(proposal));
   const blocked = busy || acting || starting || operation?.status === "running";
@@ -68,7 +72,7 @@ export function TranscriptionReview({ projectId, revision, hasText, draftToken, 
         if (kind === "apply") {
           const value = data as Application;
           if (value.provenance !== "automatic_transcription" || value.automatic_proposal_id !== id || !value.timeline || !valid(value.cues, value.timeline.duration_seconds)) throw new Error("Invalid caption proposal.");
-          onApply(value); setConfirmation(null);
+          onApply(value); setApplied(cues); setConfirmation(null);
         } else if (kind === "lyrics") { setDraft(null); setLyrics(null); refresh(); } else { setDiscarded(id); setDraft(null); setConfirmation(null); }
       }
     } catch (cause) { setActionError(cause instanceof Error && cause.name !== "AbortError" ? cause.message : "Request timed out. Reopen the project before retrying."); }
@@ -76,6 +80,7 @@ export function TranscriptionReview({ projectId, revision, hasText, draftToken, 
   }
   const lyricsText = lyrics ?? proposal?.lyrics ?? "";
   const lyricsUnchanged = lyricsText.trim() === (proposal?.lyrics ?? "").trim();
+  useLeaveWarning(!!proposal && ((cues !== applied && JSON.stringify(cues) !== JSON.stringify(proposed)) || !lyricsUnchanged));
   return <section aria-label={song ? "Subtitles from the song" : "Automatic captions"}>
     <h4>{song ? "Read lyrics from the song" : "Generate captions locally"}</h4>
     {song ? <p className="hint panel-scope">Listens to the part of your song this video uses (the first 120 s unless you trimmed it) on this computer and times each line to the words it hears. Sung words are often missed or misheard: paste the lyrics for the right words, then check every time.</p> : <p className="hint panel-scope">Transcribes a completed render’s audio, including cuts and your saved audio choices. Review every word and time: speech mixed with music can be missed or misheard, and silence can produce invented text. No translation or reference-caption extraction.</p>}
