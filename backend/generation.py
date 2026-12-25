@@ -17,6 +17,7 @@ import automatic_captions
 import camera_motion
 import captions
 import clip_library
+import clips
 import color_analysis as color
 import framing
 import grading
@@ -967,6 +968,9 @@ async def worker(project_id, operation_id, data, stop):
     failure = None
     safe = True
     try:
+        if problem := await color_problems(project_id):  # Before any download or analysis.
+            await stage(STAGES[1])
+            raise ReferenceError(409, "unsupported_color", problem)
         if "song" in bound:
             await song_steps()
             return
@@ -1136,6 +1140,42 @@ async def worker(project_id, operation_id, data, stop):
             operation.status = "failed"
             operation.failure_code, operation.message = failure
             await finish_thread(persist, project_id, operation, bound, safe)
+
+
+async def color_problems(project_id):
+    """What to tell the user about saved clips in colors ReFrame cannot use, or None.
+
+    It reads the files: clips saved before uploads were checked carry no color problem."""
+    found = {"hdr": [], "other": []}
+    for saved in (await projects.storage_call(clip_library.read, project_id)).clips:
+        try:
+            path, clip = await projects.storage_call(clip_library.source, project_id, saved.id)
+            details = await clips.probe_file(path, path.suffix, clip.name, clip.metadata.size_bytes)
+        except ReferenceError:
+            continue  # The step that needs this clip says what is wrong with it.
+        if details.color_problem:
+            found[details.color_problem].append(f"“{clip.name}”")
+
+    def names(items):
+        return " and ".join(part for part in (", ".join(items[:-1]), items[-1]) if part)
+
+    sentences = []
+    if hdr := found["hdr"]:
+        are = "are" if len(hdr) > 1 else "is"
+        sentences.append(f"{names(hdr)} {are} HDR, and ReFrame can't use HDR yet.")
+    if other := found["other"]:
+        have = "have" if len(other) > 1 else "has"
+        sentences.append(
+            f"{names(other)} {have} wide color or another color format that ReFrame can't use yet."
+        )
+    if not sentences:
+        return None
+    them = "them" if len(hdr) + len(other) > 1 else "it"
+    film = "turn HDR off in the phone's camera settings and film again, or " if hdr else ""
+    return (
+        f"{' '.join(sentences)} Remove or replace {them} in Customize, under Media. "
+        f"For a version that works, {film}export the clip as SDR."
+    )
 
 
 def unexpected(stage):

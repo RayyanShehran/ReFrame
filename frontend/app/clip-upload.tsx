@@ -14,6 +14,7 @@ export type ClipDetails = {
   has_audio: boolean;
   audio_codec: string | null;
   frame_rate: number | null;
+  color_problem?: "hdr" | "other";
   validation_status: "accepted";
   storage_status: "not_retained" | "retained";
 };

@@ -821,9 +821,11 @@ def pipeline(current_source, directory, stop, deadline):
         ratio = min(1, 320 / max(video["width"], video["height"]))
         width, height = [max(2, int(video[key] * ratio) // 2 * 2) for key in ("width", "height")]
         filters = (
-            f"setpts=PTS-STARTPTS,scale={width}:{height}:flags=area:in_color_matrix=bt709:"
+            f"setpts=PTS-STARTPTS,scale={width}:{height}:flags=area:"
+            f"in_color_matrix={color.matrix(metadata)}:"
             f"in_range={'full' if metadata.color_range == 'pc' else 'limited'},"
-            "format=yuv420p,metadata=mode=delete,scdet=threshold=10:sc_pass=0,"
+            f"format=yuv420p{color.to_bt709(metadata)},"
+            "metadata=mode=delete,scdet=threshold=10:sc_pass=0,"
             "metadata=mode=print:file=-:direct=1"
         )
         result = engine.run_command(

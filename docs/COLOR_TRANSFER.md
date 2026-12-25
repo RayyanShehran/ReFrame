@@ -28,6 +28,25 @@ One shared media worker, five-minute overall deadline, 60-second capped sampling
 
 Different scene content biases distributions; skin/objects are not recognized. A red scene versus a blue scene can suggest unwanted casts. Twelve samples can miss brief events. Saturated/clipped footage cannot recover lost detail. Fixed tone/chroma statistics do not reproduce arbitrary selective or spatial grades. Review different moments and the actual export; color-distance improvement alone is not perceptual-quality proof.
 
+## BT.601 videos
+
+Some TikToks are ordinary SDR but stored by the older BT.601 rule: 6 of 33 downloads, none of them HDR. Read by the BT.709 rule, their colors are visibly wrong (red turns orange, up to 25 of 255 off). `color_analysis.inspect_colors` accepts only what was measured: matrix `bt470bg` or `smpte170m` with transfer `smpte170m`, primaries `bt470bg`, limited range and `yuv420p`. Any mix with BT.709 tags, 10-bit or full-range BT.601 and the American primaries stay refused.
+
+- `color_analysis.matrix` names the rule for filters that make RGB (color measurements, color match) or score cuts.
+- `color_analysis.to_bt709` is appended to `video_render.resize_filter`, so renders, previews, captions and caption motion all get BT.709 pictures with BT.709 tags. It uses FFmpeg's `colormatrix`: converting inside `scale` darkens the whole picture by 1–2 of 255. The slightly different BT.601 primaries are not converted; the difference is not visible.
+- Both add nothing for BT.709 and untagged videos: their filters are exactly the same as before.
+- Not converted, because the result is already the same: the gray frames of the cut, flash, blur, black, light-leak and camera-motion steps, border removal, and the candidate and visual-matching frames, where FFmpeg follows the file's own tag.
+
+A new filter that reads colors from a clip or reference must use one of these two helpers.
+
+## HDR and wide-color clips
+
+ReFrame has no HDR support. A clip in HDR (PQ, HLG or Dolby Vision), wide color (P3, BT.2020) or an unsupported mix is still saved, because it can be trimmed and put in slots in Customize, and played there if the browser can play the file (phones mostly film HDR in H.265, which not every browser and PC can play). Automatic clip choice, previews, the color match and rendering refuse it. Its details carry `color_problem` (`hdr` or `other`), and Create and Customize, under Media, name it and say how to fix it. The other files of the same upload are added as usual.
+
+Generate checks every saved clip before it downloads or analyzes anything, also clips saved before this check existed, and names those it cannot use. It never removes or skips one.
+
+HDR clips without color tags cannot be recognized. They are read as ordinary SDR and look dull and dark.
+
 ## Persistence/API
 
 Additive database schema **20** preserves older projects/results: `grading_settings`, `color_matches`, `grading_operations`. Settings/matches/snapshots have schema version 1 and algorithm version above. `GET /api/projects/{id}/grading`, `POST` to save (`expected_revision`, mode, controls, shot_slots), `POST /prepare` (`expected_revision`, replace, optional shot_slots / expected_sequence_revision), and `/cancel` use the existing operation/polling envelope.

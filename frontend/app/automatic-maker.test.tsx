@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AutomaticMaker } from "./automatic-maker";
+import { sections } from "./guided-workspace";
 vi.mock("./workspace", () => ({ Workspace: ({ onDeleted, onRendered, generated }: { onDeleted?: (id: string) => void; onRendered?: () => void; generated?: number }) => <div data-testid="editor" data-generated={generated}>Advanced editor<button onClick={onRendered}>Report render</button><input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
 const pid = "11111111-1111-4111-8111-111111111111";
 const metadata = { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" };
@@ -592,4 +593,21 @@ it("tells the open editor when Generate has replaced its video", async () => {
   current = generation("ready", "second");
   await shows("second");
   expect(editor).toHaveAttribute("data-generated", "1");
+});
+it("names a saved HDR clip beside the clips and says how to fix it", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  const saved = library(2);
+  saved.clips[1] = { ...saved.clips[1], name: "beach.mov", metadata: { ...metadata, color_problem: "hdr" } as typeof metadata };
+  vi.stubGlobal("fetch",vi.fn(async (url:string)=> {
+    if(url.endsWith("/clips")) return ok(saved);
+    if(url.endsWith("/render")) return ok({output:null});
+    if(url.endsWith("/generation")) return ok({project_id:pid,revision:0,status:"idle",stage:null,output_id:null,options:null,notices:[],failure_code:null,message:null});
+    if(url.endsWith(pid)) return ok({id:pid,reference:{canonical_url:"https://www.tiktok.com/@fixture/video/6718335390845095173"}});
+    return ok([]);
+  }));
+  render(<AutomaticMaker />);
+  const warning = await within(screen.getByRole("region",{name:"Create video"})).findByRole("status",{name:"Clips ReFrame can’t use"});
+  expect(warning).toHaveTextContent("“beach.mov” is HDR, and ReFrame can’t use HDR yet.");
+  // The name on the editor's own rail, and an order that works in a full project.
+  expect(warning).toHaveTextContent(`Then remove this one in Customize, under ${sections.footage}, and add that version.`);
 });

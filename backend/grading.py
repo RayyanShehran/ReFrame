@@ -356,7 +356,8 @@ def sample(path, interval, directory, deadline):
             f"setpts=PTS-STARTPTS,trim=start={start:.12f}:end={end:.12f},"
             f"setpts=PTS-{start + length / 24:.12f}/TB,"
             f"fps={12 / length:.12f}:start_time=0:round=near:eof_action=pass,"
-            "scale=64:64:flags=area:in_color_matrix=bt709:out_color_matrix=bt709:"
+            f"scale=64:64:flags=area:in_color_matrix={color.matrix(metadata)}:"
+            "out_color_matrix=bt709:"
             f"in_range={'full' if metadata.color_range == 'pc' else 'limited'}:out_range=full,"
             "format=rgb24"
         )
