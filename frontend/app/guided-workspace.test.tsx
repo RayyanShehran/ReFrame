@@ -178,3 +178,18 @@ it("shows only the active section's buttons in the inspector footer and keeps th
  render(<WorkspaceSurface name="footer"><button>Save inline</button></WorkspaceSurface>);
  expect(screen.getByRole("button", {name: "Save inline"})).toBeVisible();
 });
+
+it("opens on the section in the address and keeps the address on the open section", () => {
+  window.history.replaceState(null, "", "/?project=one&edit=captions");
+  const onSection = vi.fn();
+  const view = render(<GuidedWorkspace hasFootage onSection={onSection}><p /></GuidedWorkspace>);
+  expect(screen.getByRole("heading", { name: "Captions" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Framing" }));
+  expect(onSection).toHaveBeenLastCalledWith("framing");
+  view.unmount();
+  // A song project has no Color section.
+  window.history.replaceState(null, "", "/?project=one&edit=style");
+  render(<GuidedWorkspace hasFootage song><p /></GuidedWorkspace>);
+  expect(screen.getByRole("heading", { name: "Cuts" })).toBeInTheDocument();
+  window.history.replaceState(null, "", "/");
+});

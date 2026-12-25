@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiBase, clipRequest, footageRejection, readLibrary, type Library } from "./clip-library";
 import { FootagePicker } from "./clip-upload";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { AutomaticCaptionReview, type CaptionReview } from "./automatic-caption-review";
 import { Workspace } from "./workspace";
 import { AppHeader } from "./app-header";
+import { addressSection, type Section } from "./guided-workspace";
 import { DeleteProject, projectDetail } from "./delete-project";
 import { Badge, Banner, Button, ProgressSteps } from "./ui";
 import { fetchReference } from "./reference-selection";
@@ -48,6 +49,12 @@ function upload(projectId: string, file: File, signal: AbortSignal, progress: (v
     xhr.send(body);
   });
 }
+/** Put Customize's open section in the address, or take it out when Customize is closed. */
+function setAddress(section: Section | null, method: "pushState" | "replaceState") {
+  const url = new URL(window.location.href);
+  if (section) url.searchParams.set("edit", section); else url.searchParams.delete("edit");
+  window.history[method](null, "", url);
+}
 export function AutomaticMaker() {
   const [projectId, setProjectId] = useState<string | null>(null), [projects, setProjects] = useState<SavedProject[]>([]);
   const [link, setLink] = useState(""), [audio, setAudio] = useState<Options["audio"]>("reference"), [captionMode, setCaptionMode] = useState<Options["captions"]>("reference");
@@ -74,6 +81,13 @@ export function AutomaticMaker() {
   const generation = useMediaOperation(projectId ?? "", "generation", parse, 1200);
   const operation = generation.operation?.project_id === projectId ? generation.operation : null;
   const running = busy || operation?.status === "running";
+  // The section the editor shows, also while Customize is closed; null until the editor has loaded.
+  const section = useRef<Section | null>(null);
+  const onSection = useCallback((value: Section) => { section.current = value; if (addressSection()) setAddress(value, "replaceState"); }, []);
+  function showCustomize(value: boolean) {
+    if (value) setCustomizeMounted(true);
+    setCustomize(value); setAddress(value ? section.current ?? "cuts" : null, "pushState");
+  }
   function update(value: Item[]) { items.current = value; setQueue(value); }
   function mark(id: string, values: Partial<Item>) { update(items.current.map(item => item.id === id ? { ...item, ...values } : item)); }
   /** Take a file off the queue: the user removed it, or it is saved and now listed with the saved clips. */
@@ -100,14 +114,15 @@ export function AutomaticMaker() {
       try { await request(`/${encodeURIComponent(old)}/generation/cancel`, AbortSignal.timeout(10000), {}); }
       catch { setPageError("Could not confirm cancellation. Retry before switching projects."); return; }
     }
-    follow.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
+    follow.current = null; section.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setOutputId(null); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
     for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]);
-    if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
+    if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); url.searchParams.delete("edit"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
     if (!id) { setLink(""); setAudio("reference"); setCaptionMode("reference"); setKind("reference"); setSongFile(null); return; }
     try {
       const [saved, retained, render] = await Promise.all([request(`/${id}`, AbortSignal.timeout(10000)), clipRequest(id, "/clips"), clipRequest(id, "/render")]);
       if (currentId.current !== id) return;
       setKind(saved.kind === "song" ? "song" : "reference"); setLink(saved.reference?.canonical_url ?? ""); setLibrary(readLibrary(retained)); setOutputId(render.output?.output_id ?? null);
+      if (addressSection()) { setCustomizeMounted(true); setCustomize(true); }
     } catch (cause) {
       if (currentId.current !== id) return;
       if (cause instanceof Error && "code" in cause && cause.code === "project_not_found") void open(null, true, true);
@@ -134,7 +149,13 @@ export function AutomaticMaker() {
     void request("", controller.signal).then(value => { if (!controller.signal.aborted) setProjects(value); }).catch(() => {});
     const id = new URLSearchParams(window.location.search).get("project");
     void Promise.resolve().then(() => { if (!controller.signal.aborted) return open(id, false); });
-    const restore = () => { void open(new URLSearchParams(window.location.search).get("project"), false); };
+    const restore = () => {
+      const id = new URLSearchParams(window.location.search).get("project"), shown = addressSection();
+      if (!id || id !== currentId.current) { void open(id, false); return; }
+      // The same project: Back or Forward only closed or opened Customize, which keeps its drafts.
+      if (shown) { setCustomizeMounted(true); setAddress(section.current ?? shown, "replaceState"); }
+      setCustomize(!!shown);
+    };
     window.addEventListener("popstate", restore);
     const ownedUrls = urls.current;
     return () => { controller.abort(); action.current?.abort(); window.removeEventListener("popstate", restore); for (const url of ownedUrls) URL.revokeObjectURL(url); };
@@ -239,7 +260,7 @@ export function AutomaticMaker() {
       const id = projectId ?? await newSongProject(controller);
       if (!id) return;
       if (!await saveClips(id, controller)) return;
-      setCustomizeMounted(true); setCustomize(true);
+      showCustomize(true);
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "The song project could not be saved."); }
     finally { if (action.current === controller) { action.current = null; setBusy(false); } }
   }
@@ -272,14 +293,14 @@ export function AutomaticMaker() {
           <button aria-label={`Delete ${project.name}`} disabled={removing} onClick={() => { setDeleteError(""); setDeleting(project); }}>Delete</button></div>
         {deleting?.id === project.id && <DeleteProject project={project} busy={removing} error={deleteError} onConfirm={() => void remove(project)} onCancel={() => setDeleting(null)} />}
       </li>)}</ul></details>}
-      actions={customize ? <><Button variant="ghost" onClick={() => setCustomize(false)}>Close Customize</Button><div className="header-action-slot" ref={setActionTarget} /></> : <button onClick={() => void open(null)}>New video</button>} />
+      actions={customize ? <><Button variant="ghost" onClick={() => showCustomize(false)}>Close Customize</Button><div className="header-action-slot" ref={setActionTarget} /></> : <button onClick={() => void open(null)}>New video</button>} />
     <div className="page-title"><h1>{projectId ? projectName : "New video"}</h1><p>{song ? "Your song’s beats set the cuts and the song is the audio. Generate makes the video; Customize trims the song and changes the cuts or subtitles." : projectId ? "Change your clips or choices, then generate again." : "Paste a TikTok reference, add your clips, then generate."}</p></div>
     {showResult && <section ref={resultNode} className="automatic-result" aria-label="Your video"><h2>Your video</h2>
       {operation?.status !== "ready" && <p className="hint">Your previous video stays available until a replacement succeeds.</p>}
       <video controls playsInline preload="metadata" src={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/video`} aria-label="Generated video" />
       {grid?.output === outputId && <Banner tone="info" role="note">No clear beat was found in this song, so the cuts follow a fixed grid: one every {Number(grid.seconds.toFixed(2))} s.</Banner>}
       <div className="generate-controls">{confirmations}</div>
-      <div className="result-actions"><a className="button-link" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => { setCustomizeMounted(true); setCustomize(true); }}>Customize</button>}{generateButton}</div>
+      <div className="result-actions"><a className="button-link" href={`${apiBase}/api/projects/${projectId}/outputs/${outputId}/download`}>Download video</a>{!customize && <button onClick={() => showCustomize(true)}>Customize</button>}{generateButton}</div>
       {generateError}
       {!!operation?.notices.length && <details className="result-notices"><summary>About this result</summary><ul>{Array.from(new Set(operation.notices)).map(note => <li key={note}>{note}</li>)}</ul></details>}
     </section>}
@@ -343,7 +364,7 @@ export function AutomaticMaker() {
       </li>)}</ul></section>}
     {operation?.status === "ready" && !!operation.caption_review?.unreadable_samples && !!operation.caption_review?.cues.length && <details><summary>Saved caption reading — incomplete</summary><p>These detected words were retained for review. Check the saved caption mode for this video.</p><ul>{operation.caption_review.cues.map((cue, i) => <li key={i}>{cue.start.toFixed(2)}–{cue.end.toFixed(2)}: {cue.text}</li>)}</ul></details>}
     {projectId && operation?.caption_review && <AutomaticCaptionReview portalTarget={customize ? reviewTarget : null} key={`${projectId}:${operation.revision}:${operation.status}`} projectId={projectId} revision={operation.revision} review={operation.caption_review} disabled={!!running} onSaved={generation.refresh} onDirty={setReviewDirty}>{(!!operation.caption_review.verified_cues?.length || !!operation.caption_review.corrected_cues?.length) && <label><input type="checkbox" checked={replaceVerified} disabled={!!running || reviewDirty} onChange={e => setReplaceVerified(e.target.checked)} /> Replace my verified or corrected cues on the next retry</label>}{customize && <div className="caption-recovery"><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "reference", false, operation?.options?.audio ?? audio)}>Retry caption reading</button><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "off", false, operation?.options?.audio ?? audio)}>Continue without captions</button></div>}</AutomaticCaptionReview>}
-    {!outputId && projectId && !customize && <button onClick={() => { setCustomizeMounted(true); setCustomize(true); }}>Customize</button>}
-    {customizeMounted && <div hidden={!customize}><Workspace key={projectId} onCaptionReviewTarget={setReviewTarget} headerMenuTarget={customize ? menuTarget : null} headerActionTarget={customize ? actionTarget : null} captionReviewDirty={reviewDirty} captionReviewIssues={operation?.caption_review?.unreadable_samples ?? 0} onProjectChange={id => void open(id)} onDeleted={forget} /></div>}
+    {!outputId && projectId && !customize && <button onClick={() => showCustomize(true)}>Customize</button>}
+    {customizeMounted && <div hidden={!customize}><Workspace key={projectId} onCaptionReviewTarget={setReviewTarget} headerMenuTarget={customize ? menuTarget : null} headerActionTarget={customize ? actionTarget : null} captionReviewDirty={reviewDirty} captionReviewIssues={operation?.caption_review?.unreadable_samples ?? 0} onProjectChange={id => void open(id)} onDeleted={forget} onSection={onSection} /></div>}
   </div>;
 }

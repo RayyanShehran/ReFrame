@@ -229,3 +229,14 @@ it("reports a deletion to its host by keyboard-ready dialog and keeps the open p
   expect(opened).toEqual([]);
   expect(screen.getByRole("heading", { name: "First" })).toBeInTheDocument();
 });
+
+it("keeps the open editor and its section on Back inside the automatic maker", async () => {
+  window.history.replaceState(null, "", `/?project=${first.id}`);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ok(url.endsWith("/api/projects") ? [first] : first)));
+  render(<Workspace onProjectChange={vi.fn()} />);
+  await screen.findByText("Reference", { selector: "h3" });
+  fireEvent.click(screen.getByRole("button", { name: "Media" }));
+  await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
+  await screen.findByText("Reference", { selector: "h3" });
+  expect(screen.getByRole("heading", { name: "Media" })).toBeInTheDocument();
+});

@@ -445,3 +445,44 @@ it("says on a song's result when no clear beat was found and the cuts follow a f
   await act(async () => {});
   expect(screen.queryByText(/No clear beat/)).not.toBeInTheDocument();
 });
+
+const saved = (status = 200) => vi.fn(async (url:string)=> {
+  if(url.endsWith("/clips")) return ok(library(1));
+  if(url.endsWith("/render")) return ok({output:{output_id:"saved-output"}});
+  if(url.endsWith("/generation")) return ok({project_id:pid,revision:1,status:"ready",stage:"Rendering",output_id:"saved-output",options:null,notices:[],failure_code:null,message:null});
+  if(url.endsWith(pid)) return status===200 ? ok({id:pid,reference:{canonical_url:"https://www.tiktok.com/@fixture/video/6718335390845095173"}}) : { ok:false, status, json: async()=>({error:{code:"project_not_found",message:"This project was not found."}}) } as Response;
+  return ok([]);
+});
+const back = async () => { const moved = new Promise(resolve => window.addEventListener("popstate", resolve, { once: true })); window.history.back(); await act(async () => { await moved; }); };
+
+it("stays in Customize after a reload, and Back closes it without losing a draft", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  vi.stubGlobal("fetch",saved());
+  const view = render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  expect(window.location.search).toBe(`?project=${pid}&edit=cuts`);
+  view.unmount();
+  render(<AutomaticMaker />);
+  expect(await screen.findByText("Advanced editor")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Custom caption draft"),{target:{value:"Unsaved"}});
+  await back();
+  expect(window.location.search).toBe(`?project=${pid}`);
+  expect(screen.getByText("Advanced editor")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  expect(screen.getByLabelText("Custom caption draft")).toHaveValue("Unsaved");
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  expect(window.location.search).toBe(`?project=${pid}`);
+  await back();
+  expect(screen.getByText("Advanced editor")).toBeVisible();
+});
+
+it("starts clean when the project of a reloaded Customize was deleted", async () => {
+  window.history.replaceState(null,"",`/?project=${pid}&edit=captions`);
+  vi.stubGlobal("fetch",saved(404));
+  render(<AutomaticMaker />);
+  expect(await screen.findByText("This project was not found.")).toBeInTheDocument();
+  expect(window.location.search).toBe("");
+  expect(screen.queryByText("Advanced editor")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("TikTok reference link")).toBeEnabled();
+});

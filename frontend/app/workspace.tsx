@@ -6,7 +6,7 @@ import { AppHeader } from "./app-header";
 import { ClipLibrary } from "./clip-library";
 import { parseClipDetails, type ClipDetails } from "./clip-upload";
 import { ReferenceSelection } from "./reference-selection";
-import { GuidedWorkspace, WorkspaceSection, useWorkspaceReport } from "./guided-workspace";
+import { GuidedWorkspace, WorkspaceSection, useWorkspaceReport, type Section } from "./guided-workspace";
 import { ProjectColors } from "./project-colors";
 import { DeleteProject } from "./delete-project";
 import { Details } from "./ui";
@@ -62,7 +62,7 @@ function ProposalDraftStatus({ dirty, issues }: { dirty: boolean; issues: number
   return null;
 }
 
-export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0 }: { onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
+export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0, onSection }: { onSection?: (section: Section) => void; onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [current, setCurrent] = useState<Project | null>(null);
@@ -79,6 +79,9 @@ export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, h
   const mutation = useRef<AbortController | null>(null);
   const generation = useRef(0);
 
+  // Inside the automatic maker, Back and Forward are its job: this editor is remounted for another
+  // project, and must keep its drafts when Back only closes Customize.
+  const embedded = !!onProjectChange;
   useEffect(() => {
     const restore = () => {
       generation.current++; mutation.current?.abort(); mutation.current = null;
@@ -87,10 +90,10 @@ export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, h
       setProjectId(new URLSearchParams(window.location.search).get("project"));
     };
     restore();
-    window.addEventListener("popstate", restore);
+    if (!embedded) window.addEventListener("popstate", restore);
     const generationRef = generation;
     return () => { window.removeEventListener("popstate", restore); mutation.current?.abort(); generationRef.current++; };
-  }, []);
+  }, [embedded]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -199,7 +202,7 @@ export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, h
     </>}
     {current && <section className="footage-section" aria-label="Saved project workspace">
       <div className="project-heading"><p className="eyebrow">Editing workspace</p><h1>{current.name}</h1></div>
-      <GuidedWorkspace key={current.id} song={current.kind === "song"} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget}>
+      <GuidedWorkspace key={current.id} song={current.kind === "song"} hasFootage={current.clip_status === "ready"} footageUnavailable={!["empty", "ready"].includes(current.clip_status)} headerStatusTarget={headerMenuTarget} headerActionTarget={headerActionTarget} onSection={onSection}>
       <ProposalDraftStatus dirty={captionReviewDirty} issues={captionReviewIssues} />
       {current.reference && <WorkspaceSection section="reference"><div className="reference-card"><h3>{current.reference.title || "TikTok reference"}</h3>
         <p className="panel-scope">Creator: {current.reference.author_name || "Unavailable"}</p>
