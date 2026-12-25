@@ -62,7 +62,7 @@ function ProposalDraftStatus({ dirty, issues }: { dirty: boolean; issues: number
   return null;
 }
 
-export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0, onSection, onRendered }: { onRendered?: () => void; onSection?: (section: Section) => void; onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
+export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, headerMenuTarget = null, headerActionTarget = null, captionReviewDirty = false, captionReviewIssues = 0, onSection, onRendered, generated }: { generated?: number; onRendered?: () => void; onSection?: (section: Section) => void; onProjectChange?: (id: string | null) => void; onDeleted?: (id: string) => void; onCaptionReviewTarget?: (node: HTMLDivElement | null) => void; headerMenuTarget?: HTMLElement | null; headerActionTarget?: HTMLElement | null; captionReviewDirty?: boolean; captionReviewIssues?: number } = {}) {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [current, setCurrent] = useState<Project | null>(null);
@@ -209,7 +209,7 @@ export function Workspace({ onProjectChange, onDeleted, onCaptionReviewTarget, h
         <a href={current.reference.canonical_url} target="_blank" rel="noreferrer">Open reference on TikTok</a>
         <Details><p className="hint">Saved metadata snapshot from {current.reference_inspected_at}. The reference is fixed for this project.</p></Details>
       </div></WorkspaceSection>}
-      {current.status === "active" && <ProjectColors key={current.id} projectId={current.id} hasFootage={current.clip_status === "ready"} footageDuration={current.clip?.duration_seconds ?? null} libraryKey={current.updated_at} song={current.kind === "song"} />}
+      {current.status === "active" && <ProjectColors key={current.id} projectId={current.id} hasFootage={current.clip_status === "ready"} footageDuration={current.clip?.duration_seconds ?? null} libraryKey={current.updated_at} song={current.kind === "song"} generated={generated} />}
       <WorkspaceSection section="captions"><div ref={onCaptionReviewTarget} /></WorkspaceSection>
       <WorkspaceSection section="footage">{current.status === "deleting" ? <p role="alert">Deletion is incomplete. Retry deletion from the project list.</p> :
         current.clip_status === "empty" || current.clip_status === "ready" ?

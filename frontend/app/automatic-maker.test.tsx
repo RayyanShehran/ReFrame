@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AutomaticMaker } from "./automatic-maker";
-vi.mock("./workspace", () => ({ Workspace: ({ onDeleted, onRendered }: { onDeleted?: (id: string) => void; onRendered?: () => void }) => <div>Advanced editor<button onClick={onRendered}>Report render</button><input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
+vi.mock("./workspace", () => ({ Workspace: ({ onDeleted, onRendered, generated }: { onDeleted?: (id: string) => void; onRendered?: () => void; generated?: number }) => <div data-testid="editor" data-generated={generated}>Advanced editor<button onClick={onRendered}>Report render</button><input aria-label="Custom caption draft" defaultValue="Saved" /><button onClick={() => onDeleted?.("11111111-1111-4111-8111-111111111111")}>Report deletion</button></div> }));
 const pid = "11111111-1111-4111-8111-111111111111";
 const metadata = { filename: "clip.mp4", size_bytes: 1000, duration_seconds: 3, width: 64, height: 64, video_codec: "h264", has_audio: false, audio_codec: null, frame_rate: 30, validation_status: "accepted", storage_status: "not_retained" };
 const library = (count: number) => ({ clips: Array.from({ length: count }, (_, i) => ({ id: `11111111-1111-4111-8111-${String(i).padStart(12,"0")}`, name: `Clip ${i}`, primary: i===0, available: true, sha256: "a".repeat(64), metadata })), total_bytes: count*1000, max_clips: 10, max_bytes: 500*1024*1024 });
@@ -568,4 +568,28 @@ it("takes the creator from the link when TikTok does not name one", async () => 
   await act(async () => {});  // Let the mount-time open(null) reset finish before typing.
   fireEvent.change(screen.getByLabelText("TikTok reference link"), { target: { value: "https://www.tiktok.com/@fixture/video/123" } });
   expect(await screen.findByText("Sunset · @fixture", undefined, { timeout: 3000 })).toBeVisible();
+});
+
+it("tells the open editor when Generate has replaced its video", async () => {
+  const generation = (status: string, id: string) => ({project_id:pid,revision:1,status,stage:"Rendering",output_id:id,options:null,notices:[],failure_code:null,message:null});
+  let current = generation("ready", "first");
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url.endsWith("/render")) return ok(output(current.output_id));
+    if (!url.endsWith("/generation")) return saved()(url);
+    if (options.method === "POST") current = generation("running", "first");
+    return ok(current);
+  }));
+  window.history.replaceState(null,"",`/?project=${pid}`);
+  render(<AutomaticMaker />);
+  await screen.findByLabelText("Generated video"); await shows("first");
+  fireEvent.click(screen.getByRole("button",{name:"Customize"}));
+  const editor = screen.getByTestId("editor");
+  expect(editor).toHaveAttribute("data-generated", "0");
+  fireEvent.click(screen.getByRole("button",{name:"Close Customize"}));
+  fireEvent.click(screen.getByRole("button",{name:"Generate again"}));
+  await screen.findByLabelText("Generation progress");
+  expect(editor).toHaveAttribute("data-generated", "0");
+  current = generation("ready", "second");
+  await shows("second");
+  expect(editor).toHaveAttribute("data-generated", "1");
 });

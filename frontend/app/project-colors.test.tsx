@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectColors, colorDifferences } from "./project-colors";
 import type { Blueprint } from "./style-blueprint";
-import { GuidedWorkspace } from "./guided-workspace";
+import { GuidedWorkspace, useWorkspaceReport } from "./guided-workspace";
 
 const blueprint: Blueprint = {
   schema_version: 1, algorithm_version: "encoded-rgb-midpoints-v1", analyzed_at: "today",
@@ -57,4 +57,25 @@ it("keeps optional pacing and cut-plan failures visible in the Cuts destination"
   expect(await screen.findByText("Cut plan could not be loaded.")).toBeVisible();
   expect(await screen.findByRole("button", { name: "Retry pacing analysis" })).toBeVisible();
   expect(within(screen.getByLabelText("Style Blueprint — estimated cuts and pacing")).getByRole("alert")).toBeVisible();
+});
+
+it.each([false, true])("loads the editors again after a new Generate, but never over unsaved edits (song: %s)", async song => {
+  const mock = vi.fn(async (url: string) => ({ ok: !!url, json: async () => ({ status: "idle", message: null, failure_code: null, blueprint: null }) } as Response));
+  vi.stubGlobal("fetch", mock);
+  const loads = () => mock.mock.calls.filter(([url]) => url.endsWith("/sequence")).length;
+  function Draft({ dirty }: { dirty: boolean }) { useWorkspaceReport("audio-settings", "audio", "Ready", undefined, dirty); return null; }
+  const page = (generated: number, dirty: boolean) => <GuidedWorkspace hasFootage song={song}><Draft dirty={dirty} /><ProjectColors projectId="first" hasFootage song={song} generated={generated} /></GuidedWorkspace>;
+  const view = render(page(0, false));
+  await act(async () => {});
+  const first = loads();
+  view.rerender(page(1, false)); await act(async () => {});
+  expect(loads()).toBe(2 * first);
+  view.rerender(page(1, true)); await act(async () => {});
+  view.rerender(page(2, true)); await act(async () => {});
+  expect(loads()).toBe(2 * first);
+  expect(screen.getByText(/unsaved edits in Audio/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Discard unsaved edits and load the new video" }));
+  await act(async () => {});
+  expect(loads()).toBe(3 * first);
+  expect(screen.queryByRole("button", { name: "Discard unsaved edits and load the new video" })).not.toBeInTheDocument();
 });

@@ -81,6 +81,8 @@ export function AutomaticMaker() {
   const [video, setVideo] = useState<Rendered["output"]>(null), outputId = video?.output_id ?? null;
   // Counts what can have changed the newest video, to read it again.
   const [renders, setRenders] = useState(0);
+  // Counts the Generate runs that ended while this page was open; an open editor loads their result.
+  const [generated, setGenerated] = useState(0), generating = useRef(false);
   const onRendered = useCallback(() => setRenders(value => value + 1), []);
   // Seconds between cuts of the shown song video when its song had no clear beat.
   const grid = video?.spec?.sequence?.music?.fallback_seconds;
@@ -126,7 +128,7 @@ export function AutomaticMaker() {
       try { await request(`/${encodeURIComponent(old)}/generation/cancel`, AbortSignal.timeout(10000), {}); }
       catch { setPageError("Could not confirm cancellation. Retry before switching projects."); return; }
     }
-    follow.current = null; section.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setVideo(null); onRendered(); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
+    follow.current = null; generating.current = false; section.current = null; currentId.current = id; setProjectId(id); setLibrary(null); setVideo(null); onRendered(); setCustomize(false); setCustomizeMounted(false); setBusy(false); setError(""); setPageError(""); setAtLimit(false); setReplace(false); setNeedsReplace(false); setAcceptPartial(false); setReviewDirty(false); setReplaceVerified(false);
     for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear(); update([]); setThumbnails({});
     if (changeHistory) { const url = new URL(window.location.href); if (id) url.searchParams.set("project", id); else url.searchParams.delete("project"); url.searchParams.delete("edit"); window.history[gone ? "replaceState" : "pushState"](null, "", url); }
     if (!id) { setLink(""); setAudio("reference"); setCaptionMode("reference"); setKind("reference"); setSongFile(null); return; }
@@ -181,6 +183,8 @@ export function AutomaticMaker() {
     if (operation.options) { setAudio(operation.options.audio); setCaptionMode(operation.options.captions); setAllowReuse(operation.options.allow_reused_ranges); }
     // Generate finished on this page: its video is the newest until the project is read again below.
     if (operation.output_id && follow.current) setVideo({ output_id: operation.output_id });
+    if (generating.current && operation.status !== "running") setGenerated(value => value + 1);
+    generating.current = operation.status === "running";
   }, [operation?.revision, operation?.status, operation?.output_id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Optional title/creator preview for a new project's link: debounced, aborted on any change and
   // shown only for the link it was fetched for. A failure is a hint; it never blocks Generate.
@@ -374,6 +378,6 @@ export function AutomaticMaker() {
     {operation?.status === "ready" && !!operation.caption_review?.unreadable_samples && !!operation.caption_review?.cues.length && <details><summary>Saved caption reading — incomplete</summary><p>These detected words were retained for review. Check the saved caption mode for this video.</p><ul>{operation.caption_review.cues.map((cue, i) => <li key={i}>{cue.start.toFixed(2)}–{cue.end.toFixed(2)}: {cue.text}</li>)}</ul></details>}
     {projectId && operation?.caption_review && <AutomaticCaptionReview portalTarget={customize ? reviewTarget : null} key={`${projectId}:${operation.revision}:${operation.status}`} projectId={projectId} revision={operation.revision} review={operation.caption_review} disabled={!!running} onSaved={generation.refresh} onDirty={setReviewDirty}>{(!!operation.caption_review.verified_cues?.length || !!operation.caption_review.corrected_cues?.length) && <label><input type="checkbox" checked={replaceVerified} disabled={!!running || reviewDirty} onChange={e => setReplaceVerified(e.target.checked)} /> Replace my verified or corrected cues on the next retry</label>}{customize && <div className="caption-recovery"><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "reference", false, operation?.options?.audio ?? audio)}>Retry caption reading</button><button disabled={!!running || reviewDirty} onClick={() => void generate(undefined, "off", false, operation?.options?.audio ?? audio)}>Continue without captions</button></div>}</AutomaticCaptionReview>}
     {!outputId && projectId && !customize && <button onClick={() => showCustomize(true)}>Customize</button>}
-    {customizeMounted && <div hidden={!customize}><Workspace key={projectId} onCaptionReviewTarget={setReviewTarget} headerMenuTarget={customize ? menuTarget : null} headerActionTarget={customize ? actionTarget : null} captionReviewDirty={reviewDirty} captionReviewIssues={operation?.caption_review?.unreadable_samples ?? 0} onProjectChange={id => void open(id)} onDeleted={forget} onSection={onSection} onRendered={onRendered} /></div>}
+    {customizeMounted && <div hidden={!customize}><Workspace key={projectId} onCaptionReviewTarget={setReviewTarget} headerMenuTarget={customize ? menuTarget : null} headerActionTarget={customize ? actionTarget : null} captionReviewDirty={reviewDirty} captionReviewIssues={operation?.caption_review?.unreadable_samples ?? 0} onProjectChange={id => void open(id)} onDeleted={forget} onSection={onSection} onRendered={onRendered} generated={generated} /></div>}
   </div>;
 }
