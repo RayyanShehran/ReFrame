@@ -414,7 +414,16 @@ def generate_graded(project_id, request):
             f"select='gte(t,{selected:.9f}-0.000001)',trim=end_frame=1,"
         )
 
-        def picture(effect):
+        warnings, covered = list(metadata.warnings), ""
+        if slot:
+            # The same rule as the render, which draws a closing flash over the black.
+            frame = int((request.timestamp_seconds - slot.source_start_frame / 30) * 30 + 1e-6)
+            if not slot.flash or frame < slot.duration_frames - slot.flash.frames:
+                covered = render.black_filter(slot, frame, 1)
+            if covered:
+                warnings.append("This moment is black in the video, as in the reference.")
+
+        def picture(effect, cover=""):
             filters = ",".join(
                 p
                 for p in (
@@ -422,6 +431,7 @@ def generate_graded(project_id, request):
                     resize,
                     effect,
                     final,
+                    cover,
                     f"scale={size[0]}:{size[1]}:flags=area",
                     "format=rgb24",
                 )
@@ -429,7 +439,7 @@ def generate_graded(project_id, request):
             )
             return png(prefix + filters + "[image]", source_path, directory, deadline, size)
 
-        before, after = picture("null"), picture(grade_filter)
+        before, after = picture("null"), picture(grade_filter, covered)
         reference = None
         try:
             ref_source = color.source(project_id, deadline=deadline)
@@ -487,7 +497,7 @@ def generate_graded(project_id, request):
             reference=reference,
             original=before,
             edited=after,
-            warnings=metadata.warnings,
+            warnings=warnings,
             framing_note=note,
             ffmpeg_version=version,
         )

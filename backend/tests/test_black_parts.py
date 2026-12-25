@@ -25,6 +25,7 @@ from tests.test_color_analysis import finish
 from tests.test_reanalysis import measures, project, rerun, save
 from tests.test_sequence import make_fixtures, seed_slot_colors
 from tests.test_songs import song_project
+from tests.test_transfer_render import png_pixels
 from tests.test_video_render import local as local  # noqa: F401
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
@@ -435,3 +436,38 @@ def test_a_real_render_is_black_under_its_caption_with_the_sound_in_place(local,
     # The caption is drawn over the black, in white, and only for its own time.
     lit = [n for n in black if max(frames[n]) > 200]
     assert lit == list(range(48, 57))
+
+
+@needs_ffmpeg
+def test_the_still_preview_is_black_on_the_frames_the_render_is(local, monkeypatch):
+    client, directory, _ = local
+    clip, _ = make_fixtures(directory)
+    client, pid, _ = project(local, source=clip)
+    measures(monkeypatch, pid, (1, 1, 1), blacks=[event(0, 6), event(45, 15)])
+    rerun(client, pid)
+    saved = sequences.read(pid).sequence
+    recipe = client.get(f"/api/projects/{pid}/color-recipe").json()["recipe"]["revision"]
+
+    def still(slot, frame):
+        body = {
+            "expected_recipe_revision": recipe,
+            "expected_framing_revision": 0,
+            "expected_grading_revision": 0,
+            "timestamp_seconds": (slot.source_start_frame + frame) / 30,
+            "slot_id": str(slot.id),
+            "expected_sequence_revision": saved.revision,
+        }
+        response = client.post(f"/api/projects/{pid}/frame-preview", json=body)
+        assert response.status_code == 200, response.text
+        preview = response.json()
+        shown = png_pixels(preview["edited"]["png_base64"], directory)
+        # The footage itself stays visible beside it, and the note says why the result is black.
+        assert max(png_pixels(preview["original"]["png_base64"], directory)) > 100
+        dark = max(shown) == 0
+        assert dark == any("black in the video" in note for note in preview["warnings"])
+        return dark
+
+    first, second, third = saved.slots
+    assert [still(first, n) for n in (0, 5, 6)] == [True, True, False]
+    assert [still(second, n) for n in (14, 15, 29)] == [False, True, True]
+    assert not still(third, 29)
