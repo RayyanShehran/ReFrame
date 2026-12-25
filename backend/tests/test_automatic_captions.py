@@ -1824,8 +1824,8 @@ def test_reference_size_maps_to_picture_height_and_shrinks_only_on_overflow(monk
         None,
         time.monotonic() + 20,
     )
-    # Reference size is relative to its frame height, which becomes the picture height.
-    assert letterboxed.appearance.style.size_percent == pytest.approx(6.0)
+    # Bars above and below move the caption into the picture but keep the reference size.
+    assert letterboxed.appearance.style.size_percent == pytest.approx(8.0)
     assert letterboxed.appearance.style.vertical == pytest.approx(0.125 + 0.9 * 0.75)
     # A pillar keeps the full-height size while the line fits inside the picture...
     assert fits.appearance.style.size_percent == pytest.approx(3.0)

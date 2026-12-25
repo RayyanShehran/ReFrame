@@ -977,6 +977,33 @@ def fit_review_width(project_id, cues, directory, stop, deadline):
     _, canvas, _ = framing.geometry(video, settings)
     areas = picture_areas(project_id, settings, canvas, directory, stop, deadline)
     widths = {}
+
+    def sample(name, cue, style, binding, text):
+        """Ink box of `text` at size 10 on a 256-pixel high canvas, anchored at its middle."""
+        with temporary(directory / name) as stage:
+            prepared = fonts.prepare(project_id, binding, [cue], stage, deadline)
+            box, _ = appearance.render_sample(
+                style.model_copy(
+                    update={
+                        "size_percent": 10.0,
+                        "color": "white",
+                        "outline_percent": 0.0,
+                        "shadow_percent": 0.0,
+                        "horizontal": 0.5,
+                        "vertical": 0.5,
+                    }
+                ),
+                binding,
+                text,
+                4096,
+                256,
+                stage,
+                prepared,
+                deadline,
+                with_mask=False,
+            )
+            return box
+
     result = []
     for i, cue in enumerate(harmonize(cues)):
         appearance_value = cue.appearance or captions.Appearance(
@@ -998,36 +1025,11 @@ def fit_review_width(project_id, cues, directory, stop, deadline):
                 raise ReferenceError(
                     413, "caption_appearance_limit", "Caption width calibration reached its bound."
                 )
-            with temporary(directory / f"review-width-{i}") as stage:
-                prepared = fonts.prepare(
-                    project_id, appearance_value.font_binding, [cue], stage, deadline
-                )
-                box, _ = appearance.render_sample(
-                    style.model_copy(
-                        update={
-                            "size_percent": 10.0,
-                            "color": "white",
-                            "outline_percent": 0.0,
-                            "shadow_percent": 0.0,
-                            "horizontal": 0.5,
-                            "vertical": 0.5,
-                        }
-                    ),
-                    appearance_value.font_binding,
-                    longest,
-                    4096,
-                    256,
-                    stage,
-                    prepared,
-                    deadline,
-                    with_mask=False,
-                )
-                widths[key] = box[2]
+            widths[key] = sample(f"review-width-{i}", cue, style, binding, longest)[2]
         size = style.size_percent or {"small": 3.5, "medium": 5.0, "large": 7.0}[style.size]
-        left, w = 0.0, 1.0
+        left, top, w, h = 0.0, 0.0, 1.0, 1.0
         if style.font_origin == "assisted" and cue.appearance:
-            left, _, w, h = into_picture(cue, style, areas)
-            size *= h  # Reference size is relative to its frame height, now the picture's.
+            left, top, w, h = into_picture(cue, style, areas)
         anchor = (style.horizontal if style.horizontal is not None else 0.5) - left
         available = {"left": w - anchor, "right": anchor, "center": 2 * min(anchor, w - anchor)}[
             style.alignment
@@ -1036,7 +1038,13 @@ def fit_review_width(project_id, cues, directory, stop, deadline):
             raise ReferenceError(
                 422, "caption_appearance_limit", "Move the caption anchor inside the output canvas."
             )
-        style.size_percent = fit_width(max(0.5, size), widths[key], min(0.9 * w, available), canvas)
+        block, width = None, widths[key]
+        if h < 1 and style.vertical is not None:  # Bars above and below: every line counts.
+            block = sample(f"review-height-{i}", cue, style, binding, cue.text)
+            width = max(width, block[2])
+        style.size_percent = fit_width(max(0.5, size), width, min(0.9 * w, available), canvas)
+        if block:
+            fit_height(style, block, top, h)
         result.append(
             cue.model_copy(
                 update={"appearance": appearance_value.model_copy(update={"style": style})}
@@ -1168,6 +1176,20 @@ def baseline_vertical(ink_bottom, size, box):
 
     `box` is the same line rendered at size 10 on a 256-pixel canvas anchored at its middle."""
     return min(1.0, max(0.0, ink_bottom + (128 - box[1] - box[3]) / 256 * size / 10))
+
+
+def fit_height(style, box, top, height):
+    """Keep all lines and their edge inside a picture with bars above and below: move them just
+    enough, and shrink only lines that are taller than it. `box` is the cue's ink at size 10 on a
+    256-pixel canvas anchored at its middle, widened here by the pixel it may be off."""
+    above, below = (129 - box[1]) / 2560, (box[1] + box[3] - 127) / 2560
+    edge = (style.outline_percent or 0) / 100
+    under = edge + style.shadow_percent / 100
+    room = height - edge - under
+    style.size_percent = max(0.5, min(style.size_percent, room / (above + below)))
+    highest = top + edge + above * style.size_percent
+    lowest = top + height - under - below * style.size_percent
+    style.vertical = min(1.0, max(highest, min(style.vertical, lowest)))
 
 
 def fit_width(size, measured_width, fraction, canvas):
