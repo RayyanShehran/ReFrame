@@ -39,6 +39,12 @@ exact: pacing holds every cut the motion detector finds, moved by 2 frames at mo
 splits a shot only at cuts further than that from its ends. While motion is on, Customize then says
 to press Re-analyse. The render is not blocked.
 
+Checked on copied projects. One had 46 measured shots for 52 pacing shots, and 13 of its 43 slots
+moved wrongly, the worst by 245 px of 1280. After Re-analyse all 43 match a separate fresh
+measurement, and a second Re-analyse changed nothing. Two references whose shots had not changed kept
+their motion. The measurement added 11-16 s. Of 36 local references, 30 could be analysed, and none
+of those was wrongly called outdated right after a measurement.
+
 ## Where detection runs
 
 Detection runs inside the generation worker as part of "Matching the look", after the sequence
