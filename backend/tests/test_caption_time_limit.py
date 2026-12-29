@@ -173,7 +173,7 @@ def test_a_caption_begun_in_time_may_finish(local, two_captions, monkeypatch):  
     real = automatic.appearance.render_sample
 
     def measured(*args, **kwargs):
-        given.setdefault("deadline", args[8])
+        given.setdefault("deadline", args[7])
         return real(*args, **kwargs)
 
     monkeypatch.setattr(automatic.appearance, "render_sample", measured)
