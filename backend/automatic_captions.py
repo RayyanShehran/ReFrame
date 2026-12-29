@@ -1388,6 +1388,22 @@ def completion_evidence(
         if reliable_wording(d) and d.text not in ignored
     ]
 
+    # Each earlier reading notes its area again in every later picture: judge each area once.
+    areas = {}
+    for frame, rows in signatures.items():
+        seen = {}
+        for r, shape in rows:
+            seen.setdefault((r.x, r.y, r.width, r.height, shape), [r, shape, 0])[2] += 1
+        areas[frame] = list(seen.values())
+
+    def repeated(frame, rectangle, shape):
+        return any(
+            overlaps_line(rectangle, box) and glyph_similarity(shape, before) >= 0.9
+            for other in range(frame - 15, frame + 16)
+            if other != frame
+            for box, before, _ in areas.get(other, [])
+        )
+
     def add(frame, rectangle, reason):
         prior = next(
             (
@@ -1456,24 +1472,25 @@ def completion_evidence(
                     (good for box, good in layouts.get(frame, []) if overlaps_line(r, box)),
                     "uncertain",
                 ),
+                count,
             )
-            for r, shape in signatures.get(frame, [])
+            for r, shape, count in areas.get(frame, [])
         ]
         for d in values:
-            if not any(overlaps_line(d.rectangle, r) for r, _, _ in candidates):
-                candidates.append((d.rectangle, b"", "glyphs"))
+            if not any(overlaps_line(d.rectangle, r) for r, *_ in candidates):
+                candidates.append((d.rectangle, b"", "glyphs", 1))
         if not candidates and suspects.get(frame):
             if frame in layouts:
                 resolved["non_text_scenery"] += 1
             else:
                 for rectangle in suspects[frame]:
                     add(frame, rectangle, "unreadable_caption")
-        for rectangle, shape, textlike in candidates:
+        for rectangle, shape, textlike, count in candidates:
             if any(
                 d.text in ignored and overlaps_line(rectangle, d.rectangle)
                 for d in cache.get(frame, [])
             ):
-                resolved["background_incidental_text"] += 1
+                resolved["background_incidental_text"] += count
                 continue
             local = [d for d in values if overlaps_line(rectangle, d.rectangle)]
             if (
@@ -1481,7 +1498,7 @@ def completion_evidence(
                 and not any(overlaps_line(rectangle, box) for box, _ in layouts.get(frame, []))
                 and not any(overlaps_line(rectangle, box) for box in suspects.get(frame, []))
             ):
-                resolved["checked_prior_region"] += 1
+                resolved["checked_prior_region"] += count
                 continue
             trusted = [
                 d
@@ -1496,19 +1513,14 @@ def completion_evidence(
                 or any(word_key(d.text) == word_key(old.text) for old in trusted)
                 for d in local
             ):
-                resolved["readable_region"] += 1
+                resolved["readable_region"] += count
                 continue
-            repeated = any(
-                0 < abs(other - frame) <= 15
-                and overlaps_line(rectangle, box)
-                and glyph_similarity(shape, before) >= 0.9
-                for other, rows in signatures.items()
-                for box, before in rows
-            )
-            if (textlike == "scenery" or textlike != "glyphs" and not repeated) and not any(
-                reliable_wording(d) for d in local
+            if not any(reliable_wording(d) for d in local) and (
+                textlike == "scenery"
+                or textlike != "glyphs"
+                and not repeated(frame, rectangle, shape)
             ):
-                resolved["non_text_scenery"] += 1
+                resolved["non_text_scenery"] += count
                 continue
             add(frame, rectangle, "unreadable_caption")
         if reason.startswith(("Brief or isolated", "Partial wording reappeared")) and any(
