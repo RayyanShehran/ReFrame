@@ -2,6 +2,16 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## Caption reading finishes in time — 2026-12-29
+
+Generate no longer stops at "Recreating captions" with a deadline message when a reference's captions
+change all the time. The [final step](CAPTION_DISCOVERY.md#the-final-step-and-the-time-limit) judged
+the same areas again and again; its answer is the same, in 2.4 s instead of 62.5 s on the reference
+that failed. It now also stops on Cancel and at its time limit. Running out of time gives the usual
+incomplete-captions review with the captions found so far.
+
+The 300 s limit, the reading itself and the saved format are unchanged.
+
 ## BT.601 references, HDR clips named — 2026-12-25
 
 - References and clips stored as [BT.601](COLOR_TRANSFER.md#bt601-videos), like 6 of 33 downloaded
@@ -12,7 +22,7 @@ Current default is automatic reference-video generation; Customize retains the a
 
 No table change: a clip's saved details gain an optional `color_problem`.
 
-Known, not from this change: when a reference's captions change all the time, Generate can stop at
+Known, not from this change (fixed 2026-12-29): when a reference's captions change all the time, Generate can stop at
 "Recreating captions" with a deadline message. The reader uses its whole time, and its last step
 (`completion_evidence`, 74 s on the test PC) has no time check. Seen on one of the BT.601 references,
 and the same with a BT.709 label.

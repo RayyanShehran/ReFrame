@@ -38,6 +38,9 @@ METHOD = "visible-tsv-adaptive-v22"
 MAX_READS = 600
 MAX_APPEARANCES = 8
 TOTAL_SECONDS = 300
+# Reading stops 20 s before the captions are due; these keep time for the steps after that.
+CUE_SECONDS = 4  # a caption begun in time may finish
+SOURCE_CHECK_SECONDS = 2  # the last check of the reference file, after the final step
 # Accurate captions (optional local vision model): model reads per video, extra confirmation
 # reads, and their own time on top of TOTAL_SECONDS, so main's stages keep their budget.
 VISION_READS = 120
@@ -1378,8 +1381,15 @@ def completion_evidence(
     ignored,
     *,
     diagnostic=False,
+    stop=None,
+    deadline=math.inf,
+    unfinished=None,
 ):
-    """Decide from distinct source regions and observed coverage, not raw retry counts."""
+    """Decide from distinct source regions and observed coverage, not raw retry counts.
+
+    Out of time, the pictures left unchecked (and captions from frame `unfinished` on, which were
+    not built) make the reading partial; Cancel raises.
+    """
     regions, resolved = [], Counter()
     reliable = [
         (f, d)
@@ -1387,6 +1397,22 @@ def completion_evidence(
         for d in ds
         if reliable_wording(d) and d.text not in ignored
     ]
+
+    # Each earlier reading notes its area again in every later picture: judge each area once.
+    areas = {}
+    for frame, rows in signatures.items():
+        seen = {}
+        for r, shape in rows:
+            seen.setdefault((r.x, r.y, r.width, r.height, shape), [r, shape, 0])[2] += 1
+        areas[frame] = list(seen.values())
+
+    def repeated(frame, rectangle, shape):
+        return any(
+            overlaps_line(rectangle, box) and glyph_similarity(shape, before) >= 0.9
+            for other in range(frame - 15, frame + 16)
+            if other != frame
+            for box, before, _ in areas.get(other, [])
+        )
 
     def add(frame, rectangle, reason):
         prior = next(
@@ -1419,7 +1445,13 @@ def completion_evidence(
                 )
             )
 
+    unchecked = set() if unfinished is None else {unfinished}
     for frame in sorted(set(cache) | set(unresolved) | set(layouts)):
+        try:
+            color.guard(stop, deadline)
+        except engine.ProbeTimeout:
+            unchecked.add(frame)
+            break
         values = [d for d in cache.get(frame, []) if d.text not in ignored]
         reason = unresolved.get(frame, "")
         if (
@@ -1456,24 +1488,25 @@ def completion_evidence(
                     (good for box, good in layouts.get(frame, []) if overlaps_line(r, box)),
                     "uncertain",
                 ),
+                count,
             )
-            for r, shape in signatures.get(frame, [])
+            for r, shape, count in areas.get(frame, [])
         ]
         for d in values:
-            if not any(overlaps_line(d.rectangle, r) for r, _, _ in candidates):
-                candidates.append((d.rectangle, b"", "glyphs"))
+            if not any(overlaps_line(d.rectangle, r) for r, *_ in candidates):
+                candidates.append((d.rectangle, b"", "glyphs", 1))
         if not candidates and suspects.get(frame):
             if frame in layouts:
                 resolved["non_text_scenery"] += 1
             else:
                 for rectangle in suspects[frame]:
                     add(frame, rectangle, "unreadable_caption")
-        for rectangle, shape, textlike in candidates:
+        for rectangle, shape, textlike, count in candidates:
             if any(
                 d.text in ignored and overlaps_line(rectangle, d.rectangle)
                 for d in cache.get(frame, [])
             ):
-                resolved["background_incidental_text"] += 1
+                resolved["background_incidental_text"] += count
                 continue
             local = [d for d in values if overlaps_line(rectangle, d.rectangle)]
             if (
@@ -1481,7 +1514,7 @@ def completion_evidence(
                 and not any(overlaps_line(rectangle, box) for box, _ in layouts.get(frame, []))
                 and not any(overlaps_line(rectangle, box) for box in suspects.get(frame, []))
             ):
-                resolved["checked_prior_region"] += 1
+                resolved["checked_prior_region"] += count
                 continue
             trusted = [
                 d
@@ -1496,19 +1529,14 @@ def completion_evidence(
                 or any(word_key(d.text) == word_key(old.text) for old in trusted)
                 for d in local
             ):
-                resolved["readable_region"] += 1
+                resolved["readable_region"] += count
                 continue
-            repeated = any(
-                0 < abs(other - frame) <= 15
-                and overlaps_line(rectangle, box)
-                and glyph_similarity(shape, before) >= 0.9
-                for other, rows in signatures.items()
-                for box, before in rows
-            )
-            if (textlike == "scenery" or textlike != "glyphs" and not repeated) and not any(
-                reliable_wording(d) for d in local
+            if not any(reliable_wording(d) for d in local) and (
+                textlike == "scenery"
+                or textlike != "glyphs"
+                and not repeated(frame, rectangle, shape)
             ):
-                resolved["non_text_scenery"] += 1
+                resolved["non_text_scenery"] += count
                 continue
             add(frame, rectangle, "unreadable_caption")
         if reason.startswith(("Brief or isolated", "Partial wording reappeared")) and any(
@@ -1520,6 +1548,16 @@ def completion_evidence(
         add(frame, None, "unobserved_interval")
     if diagnostic:
         add(first, None, "unobserved_interval")
+    if unchecked:
+        regions.append(
+            dict(
+                start=min(unchecked) / 30,
+                end=total / 30,
+                rectangle=None,
+                reason="evidence_limit",
+                observations=1,
+            )
+        )
     if len(regions) > 200:
         regions = regions[:199] + [
             dict(
@@ -1532,7 +1570,10 @@ def completion_evidence(
         ]
     reasons = Counter(r["reason"] for r in regions)
     reason = (
-        "Some reference intervals were not observed within the reading budget. Retry reading."
+        "Caption reading ran out of time, so some captions are missing or unchecked. "
+        "Retry reading or continue without captions."
+        if unchecked
+        else "Some reference intervals were not observed within the reading budget. Retry reading."
         if reasons["unobserved_interval"]
         else (
             "Some possible caption regions remain unreadable or conflicting. "
@@ -3231,8 +3272,13 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             width_cache[binding.sha256, text] = measured
         return width_cache[binding.sha256, text]
 
+    unfinished = None
+    begin_by, deadline = deadline, deadline + CUE_SECONDS
     for i, (start, detected) in enumerate(changes):
-        color.guard(stop, deadline)
+        color.guard(stop, math.inf)
+        if time.monotonic() >= begin_by:
+            unfinished = start
+            break
         end = changes[i + 1][0] if i + 1 < len(changes) else total
         if detected is None or end <= start:
             continue
@@ -3308,7 +3354,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     and not preserve_saved_analysis
                     and partial_fits < 2
                     and sum(c.isalnum() for c in (detected.sample_text or detected.text)) >= 4
-                    and deadline - time.monotonic() >= 40
+                    and begin_by - time.monotonic() >= 40
                 ):
                     partial_fits += 1
                     try:
@@ -3455,6 +3501,9 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         total,
         ignored,
         diagnostic=frame_window is not None,
+        stop=stop,
+        deadline=overall_deadline - SOURCE_CHECK_SECONDS,
+        unfinished=unfinished,
     )
     if skipped:
         times = ", ".join(f"{f / 30:.1f} s" for f in sorted(skipped)[:5])
