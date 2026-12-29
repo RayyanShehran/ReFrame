@@ -38,6 +38,9 @@ METHOD = "visible-tsv-adaptive-v22"
 MAX_READS = 600
 MAX_APPEARANCES = 8
 TOTAL_SECONDS = 300
+# Reading stops 20 s before the captions are due; these keep time for the steps after that.
+CUE_SECONDS = 2  # a caption begun in time may finish
+SOURCE_CHECK_SECONDS = 5  # the last check of the reference file, after the final step
 # Accurate captions (optional local vision model): model reads per video, extra confirmation
 # reads, and their own time on top of TOTAL_SECONDS, so main's stages keep their budget.
 VISION_READS = 120
@@ -1378,8 +1381,15 @@ def completion_evidence(
     ignored,
     *,
     diagnostic=False,
+    stop=None,
+    deadline=math.inf,
+    unfinished=None,
 ):
-    """Decide from distinct source regions and observed coverage, not raw retry counts."""
+    """Decide from distinct source regions and observed coverage, not raw retry counts.
+
+    Out of time, the pictures left unchecked (and captions from frame `unfinished` on, which were
+    not built) make the reading partial; Cancel raises.
+    """
     regions, resolved = [], Counter()
     reliable = [
         (f, d)
@@ -1435,7 +1445,13 @@ def completion_evidence(
                 )
             )
 
+    unchecked = set() if unfinished is None else {unfinished}
     for frame in sorted(set(cache) | set(unresolved) | set(layouts)):
+        try:
+            color.guard(stop, deadline)
+        except engine.ProbeTimeout:
+            unchecked.add(frame)
+            break
         values = [d for d in cache.get(frame, []) if d.text not in ignored]
         reason = unresolved.get(frame, "")
         if (
@@ -1532,6 +1548,16 @@ def completion_evidence(
         add(frame, None, "unobserved_interval")
     if diagnostic:
         add(first, None, "unobserved_interval")
+    if unchecked:
+        regions.append(
+            dict(
+                start=min(unchecked) / 30,
+                end=total / 30,
+                rectangle=None,
+                reason="evidence_limit",
+                observations=1,
+            )
+        )
     if len(regions) > 200:
         regions = regions[:199] + [
             dict(
@@ -1544,7 +1570,10 @@ def completion_evidence(
         ]
     reasons = Counter(r["reason"] for r in regions)
     reason = (
-        "Some reference intervals were not observed within the reading budget. Retry reading."
+        "Caption reading ran out of time, so some captions are missing or unchecked. "
+        "Retry reading or continue without captions."
+        if unchecked
+        else "Some reference intervals were not observed within the reading budget. Retry reading."
         if reasons["unobserved_interval"]
         else (
             "Some possible caption regions remain unreadable or conflicting. "
@@ -3243,8 +3272,13 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
             width_cache[binding.sha256, text] = measured
         return width_cache[binding.sha256, text]
 
+    unfinished = None
+    begin_by, deadline = deadline, deadline + CUE_SECONDS
     for i, (start, detected) in enumerate(changes):
-        color.guard(stop, deadline)
+        color.guard(stop, math.inf)
+        if time.monotonic() >= begin_by:
+            unfinished = start
+            break
         end = changes[i + 1][0] if i + 1 < len(changes) else total
         if detected is None or end <= start:
             continue
@@ -3320,7 +3354,7 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
                     and not preserve_saved_analysis
                     and partial_fits < 2
                     and sum(c.isalnum() for c in (detected.sample_text or detected.text)) >= 4
-                    and deadline - time.monotonic() >= 40
+                    and begin_by - time.monotonic() >= 40
                 ):
                     partial_fits += 1
                     try:
@@ -3467,6 +3501,9 @@ def detect(project_id, source, directory, stop, deadline, *, frame_window=None):
         total,
         ignored,
         diagnostic=frame_window is not None,
+        stop=stop,
+        deadline=overall_deadline - SOURCE_CHECK_SECONDS,
+        unfinished=unfinished,
     )
     if skipped:
         times = ", ".join(f"{f / 30:.1f} s" for f in sorted(skipped)[:5])
