@@ -37,6 +37,21 @@ The initial short profiles return detector proposals; the normal whole run below
 5. Mask selection now scores the **whole observed block**, rather than one strongest line. At the actual **29.1 s** failure, a slightly stronger single-reply mask previously beat the mask containing all three real lines. Native selection now includes `(225,265)–(1905,572)` and all three lines. Crop/block grouping supports line-height ratios up to 3:1 with a regression. Neutral/chroma detection is not tied to yellow or a fixed location; incidental/creator-text classification still happens separately after recognition.
 6. Previously checked regions can supply words through a fade only while the existing strict glyph comparison supports them, including when current mask detection vanishes. This does **not** solve the real final fade: at 39.4 s the standalone region detector still misses faint visible letters. Direct real signatures at 38.8 versus 39.4 have similarity about **0.754**, below the unchanged 0.9 recovery rule. Warm scenery/quantization contaminate the mask; no words are invented to bridge it.
 
+### The final step and the time limit
+
+`completion_evidence` decides whether the reading is complete. Every earlier reading notes its area
+again in each later picture, so it judges each distinct area once per picture and counts the repeats.
+
+Refining the timing uses the time that is left and starts no new picture in the last 20 s of its 290 s.
+After that:
+
+- No new caption is built after 290 s; one begun in time has 2 s more (`CUE_SECONDS`).
+- The final step may run until 5 s before the 300 s limit (`SOURCE_CHECK_SECONDS`), which are kept for
+  checking the reference file. It looks at Cancel and the time at every picture.
+
+Captions not built, or pictures not checked, add an `evidence_limit` region. The reading is then
+partial, never complete, and the captions found stay in the review.
+
 Additive optional evidence fields record `discovery_seconds` and `recognition_frames`. Older bindings v1–v17 remain readable; no migration discards prior results/settings.
 
 ### Late recognition correction and its verification boundary
