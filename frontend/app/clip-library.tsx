@@ -43,6 +43,18 @@ export function footageRejection(file: File, count: number, bytes: number) {
   if (bytes + file.size > 500 * MiB) return "This file would exceed the 500 MiB project budget, including retained and pending files.";
   return "";
 }
+/** Names the saved clips in colors ReFrame cannot use yet. They stay saved; Generate and Render stop at them. */
+export function ClipColorWarning({ clips }: { clips: SourceClip[] }) {
+  const names = (problem: ClipDetails["color_problem"]) => clips.filter(c => c.metadata.color_problem === problem).map(c => `“${c.name}”`);
+  const join = (items: string[]) => [items.slice(0, -1).join(", "), items.at(-1)].filter(Boolean).join(" and ");
+  const hdr = names("hdr"), other = names("other"), many = hdr.length + other.length > 1;
+  if (!hdr.length && !other.length) return null;
+  return <Banner tone="warning" role="status" aria-label="Clips ReFrame can’t use">
+    {!!hdr.length && `${join(hdr)} ${hdr.length > 1 ? "are" : "is"} HDR, and ReFrame can’t use HDR yet. `}
+    {!!other.length && `${join(other)} ${other.length > 1 ? "have" : "has"} wide color or another color format that ReFrame can’t use yet. `}
+    To fix it, {!!hdr.length && "turn HDR off in your phone’s camera settings and film again, or "}export the clip as SDR. Then remove {many ? "these" : "this one"} in Customize, under Media, and add that version. Generate won’t run until you do.
+  </Banner>;
+}
 export function ClipLibrary(props: LibraryProps) {
   return <LibraryContents key={props.projectId} {...props} />;
 }
@@ -153,6 +165,7 @@ function LibraryContents({ projectId, sourceKey, onSaved, initialDetails, showOr
         {item.status === "failed" && <button disabled={busy || !library} aria-label={`Retry ${item.file.name}`} onClick={() => void uploadQueue(item.id)}>Retry</button>}
       </li>)}
     </ul>
+    <ClipColorWarning clips={library?.clips ?? []} />
     {!!library?.clips.length && <p className="panel-group-label">Saved clips</p>}
     {library?.clips.map(c => <div className="clip-library-row" key={c.id}>
       <label>Clip name <input value={names[c.id] ?? c.name} maxLength={80} disabled={busy} onChange={e => setNames(v => ({ ...v, [c.id]: e.target.value }))} /></label>

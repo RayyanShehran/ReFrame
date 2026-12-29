@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiBase, clipRequest, footageRejection, readLibrary, type Library } from "./clip-library";
+import { apiBase, ClipColorWarning, clipRequest, footageRejection, readLibrary, type Library } from "./clip-library";
 import { FootagePicker } from "./clip-upload";
 import { useMediaOperation, type MediaOperation } from "./use-media-operation";
 import { AutomaticCaptionReview, type CaptionReview } from "./automatic-caption-review";
@@ -345,6 +345,7 @@ export function AutomaticMaker() {
         </li>}
         <li><h2>Clips</h2>
           <p className="clip-usage">{usage}</p>
+          <ClipColorWarning clips={library?.clips ?? []} />
           <ul className="automatic-clips">{queue.map(item => <li key={item.id}>
             {item.url && <video src={item.url} preload="metadata" muted aria-label={`Thumbnail: ${item.file.name}`} />}
             <span>{item.file.name}<small>{item.status}{item.status === "uploading" ? ` · ${item.progress}% uploaded` : ""}</small></span>

@@ -2,6 +2,21 @@
 
 Current default is automatic reference-video generation; Customize retains the advanced editor. Earlier sections record historical milestone boundaries. [Current workflow, verification and limits](AUTOMATIC_GENERATION.md).
 
+## BT.601 references, HDR clips named — 2026-12-25
+
+- References and clips stored as [BT.601](COLOR_TRANSFER.md#bt601-videos), like 6 of 33 downloaded
+  TikToks, are analyzed and rendered in their real colors. They were refused before. BT.709 and
+  untagged videos keep the same filters and results.
+- Adding an [HDR or wide-color clip](COLOR_TRANSFER.md#hdr-and-wide-color-clips) names it and says how
+  to fix it, and Generate names such clips before it starts. Both keep the clip.
+
+No table change: a clip's saved details gain an optional `color_problem`.
+
+Known, not from this change: when a reference's captions change all the time, Generate can stop at
+"Recreating captions" with a deadline message. The reader uses its whole time, and its last step
+(`completion_evidence`, 74 s on the test PC) has no time check. Seen on one of the BT.601 references,
+and the same with a BT.709 label.
+
 ## Newest video, camera motion after Re-analyse, leave warning — 2026-12-25
 
 - After a render in Customize the result page plays and downloads

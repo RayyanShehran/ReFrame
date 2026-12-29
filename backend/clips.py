@@ -15,7 +15,7 @@ from tempfile import SpooledTemporaryFile
 from typing import Literal
 
 from fastapi import Request
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -72,8 +72,18 @@ class ClipDetails(BaseModel):
     has_audio: bool
     audio_codec: str | None
     frame_rate: float | None
+    # Set when no preview or video can be made from this clip (color_analysis.color_problem).
+    color_problem: Literal["hdr", "other"] | None = None
     validation_status: Literal["accepted"] = "accepted"
     storage_status: Literal["not_retained"] = "not_retained"
+
+    @model_serializer(mode="wrap")
+    def unset_color_problem(self, handler):
+        """Leave it out of a usable clip, so its details stay as before."""
+        data = handler(self)
+        if data.get("color_problem") is None:
+            data.pop("color_problem", None)
+        return data
 
 
 def clip_error(status: int, code: str, message: str) -> ReferenceError:
@@ -112,6 +122,8 @@ def _positive_number(value: object) -> float:
 
 
 def parse_probe(raw: bytes, extension: str, filename: str, size: int) -> ClipDetails:
+    import color_analysis  # Imports projects, which imports this module.
+
     try:
         data = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
@@ -195,6 +207,7 @@ def parse_probe(raw: bytes, extension: str, filename: str, size: int) -> ClipDet
         has_audio=bool(audios),
         audio_codec=audio_codec,
         frame_rate=frame_rate,
+        color_problem=color_analysis.color_problem(video),
     )
 
 

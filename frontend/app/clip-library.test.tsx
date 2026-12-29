@@ -103,3 +103,31 @@ it("routes every file from both actual picker inputs into one queue", async () =
   await screen.findByText("fourth.mov · Succeeded");
   expect(posts).toEqual(["first.mp4", "second.mov", "third.mp4", "fourth.mov"]);
 });
+it("adds every file, and names an HDR clip with how to fix it", async () => {
+  const names: string[] = [];
+  const saved = () => { const value = library(names.length); value.clips = value.clips.map((clip, i) => ({ ...clip, name: names[i], metadata: names[i] === "beach.mov" ? { ...metadata, color_problem: "hdr" } : metadata })); return value; };
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+    if (options.method === "POST") names.push(((options.body as FormData).get("file") as File).name);
+    return ok(saved());
+  }));
+  render(<ClipLibrary projectId="one" sourceKey="1" onSaved={vi.fn()} />);
+  await add([file("first.mp4"), file("beach.mov"), file("last.mp4")]);
+  expect(screen.queryByRole("status", { name: "Clips ReFrame can’t use" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Upload queued files" }));
+  await screen.findByText("last.mp4 · Succeeded");
+  expect(names).toEqual(["first.mp4", "beach.mov", "last.mp4"]);
+  expect(screen.getByText("beach.mov · Succeeded")).toBeInTheDocument();
+  const warning = screen.getByRole("status", { name: "Clips ReFrame can’t use" });
+  expect(warning).toHaveTextContent("“beach.mov” is HDR, and ReFrame can’t use HDR yet.");
+  expect(warning).toHaveTextContent("turn HDR off in your phone’s camera settings and film again, or export the clip as SDR");
+  expect(warning).not.toHaveTextContent("first.mp4");
+});
+it("puts several clips in one warning and does not call wide color HDR", async () => {
+  const value = library(4), problems = ["hdr", "hdr", undefined, "other"];
+  value.clips = value.clips.map((clip, i) => ({ ...clip, metadata: { ...metadata, color_problem: problems[i] } }));
+  vi.stubGlobal("fetch", vi.fn(async () => ok(value)));
+  render(<ClipLibrary projectId="one" sourceKey="1" onSaved={vi.fn()} />);
+  const warning = await screen.findByRole("status", { name: "Clips ReFrame can’t use" });
+  expect(warning).toHaveTextContent("“Saved 0” and “Saved 1” are HDR, and ReFrame can’t use HDR yet.");
+  expect(warning).toHaveTextContent("“Saved 3” has wide color or another color format that ReFrame can’t use yet.");
+});

@@ -567,7 +567,7 @@ def resize_filter(width, height, metadata):
         f"scale={width}:{height}:flags=area:"
         f"in_range={'full' if metadata.color_range == 'pc' else 'limited'}:"
         "out_range=limited:in_color_matrix=bt709:out_color_matrix=bt709,"
-        "setsar=1,format=yuv420p"
+        f"setsar=1,format=yuv420p{color.to_bt709(metadata)}"
     )
 
 
@@ -1149,7 +1149,7 @@ def pipeline(source, directory, stop, deadline):
             "-color_primaries",
             "bt709",
             "-color_trc",
-            metadata.color_transfer or "bt709",
+            "bt709" if color.to_bt709(metadata) else metadata.color_transfer or "bt709",
             "-colorspace",
             "bt709",
             "-color_range",
