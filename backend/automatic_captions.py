@@ -39,8 +39,8 @@ MAX_READS = 600
 MAX_APPEARANCES = 8
 TOTAL_SECONDS = 300
 # Reading stops 20 s before the captions are due; these keep time for the steps after that.
-CUE_SECONDS = 2  # a caption begun in time may finish
-SOURCE_CHECK_SECONDS = 5  # the last check of the reference file, after the final step
+CUE_SECONDS = 4  # a caption begun in time may finish
+SOURCE_CHECK_SECONDS = 2  # the last check of the reference file, after the final step
 # Accurate captions (optional local vision model): model reads per video, extra confirmation
 # reads, and their own time on top of TOTAL_SECONDS, so main's stages keep their budget.
 VISION_READS = 120

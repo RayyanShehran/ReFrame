@@ -167,6 +167,25 @@ def test_captions_prepared_before_time_ran_out_are_kept(local, two_captions, mon
     assert any(note.startswith(LIMIT) for note in notes)
 
 
+def test_a_caption_begun_in_time_may_finish(local, two_captions, monkeypatch):  # noqa: F811
+    """One caption's font measuring takes a few seconds on a busy PC; that must not end it all."""
+    given = {}
+    real = automatic.appearance.render_sample
+
+    def measured(*args, **kwargs):
+        given.setdefault("deadline", args[8])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(automatic.appearance, "render_sample", measured)
+    path = two_part_video(local[1] / "two.mp4")
+    began = time.monotonic()
+    assert len(read_captions(local, path)[0]) == 2
+    # The reading has 120 s here and captions are due 10 s before that: 110 s, plus 4 s.
+    assert 114 <= given["deadline"] - began <= 119
+    # What is left still covers the final step and the last source check.
+    assert automatic.CUE_SECONDS + automatic.SOURCE_CHECK_SECONDS <= 6
+
+
 def test_cancel_during_the_final_step_stops_the_reading(local, two_captions, monkeypatch):  # noqa: F811
     client, directory, _ = local
     from tests.test_video_render import prepared

@@ -45,8 +45,8 @@ again in each later picture, so it judges each distinct area once per picture an
 Refining the timing uses the time that is left and starts no new picture in the last 20 s of its 290 s.
 After that:
 
-- No new caption is built after 290 s; one begun in time has 2 s more (`CUE_SECONDS`).
-- The final step may run until 5 s before the 300 s limit (`SOURCE_CHECK_SECONDS`), which are kept for
+- No new caption is built after 290 s; one begun in time has 4 s more (`CUE_SECONDS`).
+- The final step may run until 2 s before the 300 s limit (`SOURCE_CHECK_SECONDS`), which are kept for
   checking the reference file. It looks at Cancel and the time at every picture.
 
 Captions not built, or pictures not checked, add an `evidence_limit` region. The reading is then
